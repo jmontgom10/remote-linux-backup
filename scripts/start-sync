@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+cd /home/jordan/pi-backup
+if systemctl is-active --quiet pi-backup-baseline.service pi-backup-verify.service pi-backup.service; then
+    echo 'Wait for the current job to finish.' >&2
+    exit 1
+fi
+python3 backup.py ready
+case "${1:-}" in
+  '') sudo -n systemctl enable --now pi-backup.timer
+      systemctl list-timers pi-backup.timer ;;
+  --once) sudo -n systemctl start pi-backup.service ;;
+  *) echo 'Usage: start-sync [--once]' >&2; exit 2 ;;
+esac

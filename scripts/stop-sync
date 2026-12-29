@@ -1,0 +1,5 @@
+#!/bin/bash
+set -eu
+sudo -n systemctl disable --now pi-backup.timer
+sudo -n systemctl stop pi-backup.service
+echo 'Sync stopped and timer disabled.'

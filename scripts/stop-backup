@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+sudo -n systemctl stop pi-backup-baseline.service pi-backup-verify.service
+echo 'Backup and verification stopped.'

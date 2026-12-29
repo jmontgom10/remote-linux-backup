@@ -1,9 +1,45 @@
 # MONTGOMERY-DESK backup
 
-The Pi pulls from `D:\pi-nas-sync` via SFTP. The systemd timer runs
-every 30 minutes. The mirror belongs in
-`/mnt/nas-storage/backups/MONTGOMERY-DESK/current`. Keep deleted and
-replaced files under sibling `history` for 30 days from archival time.
+## Manual controls on pi-nas
+
+Run as jordan from any directory. The initial setup selects two small sample
+folders. The original D drive pair is disabled. Keep Windows awake during jobs.
+
+| Command | Action |
+| --- | --- |
+| python3 ~/pi-backup/backup.py list | Show enabled pairs without copying |
+| python3 ~/pi-backup/backup.py preview | Preview a copy without writing files |
+| start-backup | Start or resume a background copy, keeping destination-only files |
+| start-backup --verify | After copying, compare every file by reading both sides |
+| stop-backup | Stop a copy or verification |
+| start-sync --once | Run one verified mirror pass, leave the timer unchanged |
+| start-sync | Enable the persistent timer for :00 and :30, including after reboot |
+| stop-sync | Disable scheduling and stop an active sync |
+
+A persistent timer can catch up immediately. A missed source connection fails
+that run. The timer tries again on the next scheduled tick. Check completion
+with systemctl status pi-backup-baseline or systemctl status pi-backup-verify.
+A completed oneshot is inactive with a successful result. Stopping a running job
+can produce a failed status. Review journalctl -u pi-backup.service for sync.
+
+## Folder pairs
+
+Run stop-sync and stop-backup before editing. Edit ~/pi-backup/backup.toml
+on the Pi. The Windows project backup.toml is a separate template. Repeat
+[[pair]] using enabled = true, source and destination. Use single-quoted
+absolute Windows paths. The remote is fixed to MONTGOMERY-DESK. Each
+destination is a dedicated root containing current and history. Use
+non-overlapping subdirectories of /mnt/nas-storage/backups/MONTGOMERY-DESK.
+That parent itself is reserved for the original pair when enabled alone.
+Never reuse a destination for unrelated files. Changing a source requires
+fresh verification. Active pairs run in order and an error stops the job.
+Stop on errors and review any destination-only files before verification.
+A copy alone cannot reconcile previous deletions. Verify reads at unrestricted
+speed with the temperature guard. Copy and sync use adaptive throttling.
+
+Installed scripts live in ~/pi-backup and commands in /usr/local/bin.
+Units in /etc/systemd/system use the same paths. The obsolete activation
+unit is unused. No successful copy or verification enables scheduling.
 
 ## Preview from Windows PowerShell
 
@@ -40,7 +76,7 @@ This does not interrupt an active job.
 
 ## Recovery
 
-Under /mnt/nas-storage/backups/MONTGOMERY-DESK look in current first, then
+Under the corresponding destination look in current first, then
 history/<UTC run timestamp>/<original relative path>. Copy a version to a
 separate location and inspect it before restoring to Windows. The private
 directory is accessible to jordan on the Pi. History expires on successful
@@ -53,4 +89,22 @@ down, minimum one, maximum 100. Larger changes need manual review. Replacements
 are archived but do not count against this limit. Routine comparisons use
 size and modification time. The Windows SSH account is not proven read-only.
 Disposable tests run with python3 test_backup.py in the Pi script directory.
+
+
+## Adaptive baseline
+
+The production copy uses scripts/adaptive.py with one transfer, two checkers
+and multithreaded transfers off. Inventory scans run separately. Every 10 s
+the controller sets the limit through an authenticated loopback rclone RPC
+endpoint that exists only during the copy. Initial limit is 5 MiB/s or less
+if warm. At 60, 64, 67, 69, 71 and 73 C the ceilings are respectively 6, 5,
+4, 3, 2 and 1 MiB/s. Below 60 C the ceiling is 8. To raise the rate one step
+the CPU must remain at least 2 C below the current band's lower threshold for
+60 seconds. The separate guard retains the 75 C stop. No automatic restart.
+
+Use journalctl -u pi-backup-baseline -g 'CPU=|PAUSED' for measurements.
+Actual speed covers the preceding sampling interval. Limit is the new setting.
+Bytes count this run only. UTC timestamps are embedded in measurement lines.
+Run python3 test_adaptive.py for simulated thresholds and cooldown tests.
+The timer remains disabled. Copy and sync use this controller.
 

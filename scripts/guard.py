@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """One guarded baseline copy. systemd stops the whole cgroup on failure."""
-import os, re, selectors, subprocess, time
+import sys, os, re, selectors, subprocess, time
 from pathlib import Path
 
 def check(ok, reason):
@@ -15,8 +15,9 @@ def sensors(log):
     flags = output('vcgencmd','get_throttled')
     if log:
         print(f'CPU {temp/1000:.2f} C {flags}',flush=True)
-    check(temp < 75000, f'CPU {temp/1000:.2f} C')
+    check(0 < temp < 75000, f'CPU {temp/1000:.2f} C')
     check(not (int(flags.split('=')[1],16) & 15), flags)
+    return temp/1000,flags
 
 def devices():
     result = []
@@ -39,7 +40,7 @@ def guard():
     sensors(True)
     check(kernel.poll() is None,'kernel monitor unavailable')
     os.environ['RCLONE_LOW_LEVEL_RETRIES']='1'
-    job = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),'copy'],
+    job = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),sys.argv[1] if len(sys.argv)>1 else 'copy'],
                            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     sel.register(job.stdout,selectors.EVENT_READ,'copy')
     pending = dict(kernel=b'',copy=b'')
@@ -75,3 +76,5 @@ def guard():
 
 if __name__=='__main__':
     guard()
+
+

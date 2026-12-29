@@ -1,0 +1,15 @@
+# Edit ~/pi-backup/backup.toml on pi-nas. Use single quotes for Windows paths.
+[[pair]]
+enabled = false
+source = 'D:\pi-nas-sync'
+destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK'
+
+[[pair]]
+enabled = true
+source = 'C:\Users\Jordan\Projects\pi-nas-backup\sample\notes'
+destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK/sample-notes'
+
+[[pair]]
+enabled = true
+source = 'C:\Users\Jordan\Projects\pi-nas-backup\sample\photos'
+destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK/sample-photos'
