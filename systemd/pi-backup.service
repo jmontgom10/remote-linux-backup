@@ -1,0 +1,17 @@
+[Unit]
+Description=Mirror Windows files and archive changes
+Wants=network-online.target
+After=network-online.target
+RequiresMountsFor=/mnt/nas-storage
+
+[Service]
+Type=oneshot
+User=jordan
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/mnt/nas-storage/backups/MONTGOMERY-DESK
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 /home/jordan/pi-backup/backup.py sync

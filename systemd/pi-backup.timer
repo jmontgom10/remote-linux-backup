@@ -1,0 +1,10 @@
+[Unit]
+Description=Mirror Windows every half hour
+
+[Timer]
+OnCalendar=*-*-* *:00,30:00
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
