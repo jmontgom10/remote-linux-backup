@@ -82,7 +82,9 @@ helpers in the source.
 1. **Build the plan.** `settings.py` loads the checkout's private TOML at
    import time. `pairs()` checks entry keys, ignores disabled paths, converts
    Windows drive syntax to SFTP syntax and rejects overlapping destinations.
-   A pair may own the entire root only when no other pair is enabled.
+   Relative pair destinations are joined to `storage.root` before the
+   same containment and overlap checks used for absolute paths. A pair may
+   own the entire root only via its absolute path with no other pair enabled.
 2. **Decide whether synchronization is permitted.** `drive()` checks the exact
    primary mount. `ready()` requires an existing current directory and a
    regular verification marker containing the JSON identity of host, user

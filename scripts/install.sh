@@ -50,7 +50,10 @@ import re
 drive()
 devices()
 sensors(False)
-pairs()
+try:
+    pairs()
+except RuntimeError as error:
+    raise SystemExit(f"Invalid backup.toml: {error}") from None
 for k in ("key","known_hosts"):
     with Path(REMOTE[k]).open("rb"): pass
 for p in (ROOT,MOUNT):

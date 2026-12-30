@@ -39,14 +39,24 @@ def pairs():
         # could otherwise archive or delete another pair's data. Resolve links
         # and parent traversal before checking containment and comparing every
         # earlier selection.
-        root = Path(p['destination'])
+        # Joining an absolute path preserves it. Relative paths always
+        # start at storage.root, regardless of the caller's working directory.
+        raw = p['destination']
+        require(isinstance(raw, str) and raw.strip() and '\x00' not in raw,
+                f'Expected a nonempty Linux destination for {src}')
+        path = Path(raw)
+        if not path.is_absolute():
+            require(path.parts and '\\' not in raw and ':' not in raw,
+                    f'Invalid relative destination {raw!r}. Use a Linux subfolder under {ROOT}')
+        root = ROOT / path
         require(root.resolve()==root and (root==ROOT or
                 (root.is_relative_to(ROOT) and root.relative_to(ROOT).parts[0] not in
                  ('current','history') and all(not x.startswith('.') for x in root.relative_to(ROOT).parts))),
-                f'Use a dedicated directory under {ROOT}')
+                f'Invalid destination {raw!r} for {src}. Use a directory under {ROOT} '
+                'without symlinks, parent traversal, hidden folders or reserved current/history roots.')
         for other,_ in selected:
             require(not (root.is_relative_to(other) or other.is_relative_to(root)),
-                    'Overlapping destinations')
+                    f'Overlapping destinations: {root} and {other}')
         selected.append((root,'desk:/'+src))
     require(selected,'No enabled pairs')
     return selected
@@ -246,7 +256,10 @@ def main(mode, token=None):
     else:
         require(token is None, 'Unexpected argument')
     drive()
-    os.chdir(ROOT)
+    # Installation creates storage.root. Listing a proposed configuration
+    # before installation should neither require nor create that directory.
+    if mode != 'list':
+        os.chdir(ROOT)
     settings = dict(TYPE='sftp',HOST=REMOTE['host'],USER=REMOTE['user'],
         KEY_FILE=REMOTE['key'],KNOWN_HOSTS_FILE=REMOTE['known_hosts'],
         DISABLE_HASHCHECK='true',SHELL_TYPE='none')

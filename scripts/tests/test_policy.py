@@ -36,6 +36,26 @@ class Configuration(Sandbox):
         result = self.select(self.pair('z'), self.pair('skip', enabled=False), self.pair('a'))
         self.assertEqual(result, [(self.root/n, 'desk:/D:/My Files/Notes') for n in ('z','a')])
 
+    def test_relative_destination_under_missing_root(self):
+        root = self.root/'future'
+        pair = dict(self.pair(),destination='test-backup-data/photos')
+        with patch.object(backup,'ROOT',root), patch.object(backup,'DATA',{'pair':[pair]}), \
+                patch.object(backup,'drive'), patch.dict(os.environ):
+            self.assertEqual(backup.pairs()[0][0],root/'test-backup-data/photos')
+            with self.assertRaises(SystemExit) as result:
+                backup.main('list')
+            self.assertEqual(result.exception.code,0)
+            self.assertFalse(root.exists())
+
+    def test_relative_destinations_preserve_safety_checks(self):
+        (self.root/'link').symlink_to(self.current)
+        for name in ('', '.', '..', '../other', 'current/x', 'history', '.lock',
+                     'link/x', 'nested/../escape', 'D:/photos', r'bad\path'):
+            with self.subTest(name=name), self.assertRaises(RuntimeError):
+                self.select(dict(self.pair(),destination=name))
+        with self.assertRaisesRegex(RuntimeError,'Overlapping'):
+            self.select(self.pair('photos'),dict(self.pair(),destination='photos/trip'))
+
     def test_no_active_pairs(self):
         with self.assertRaisesRegex(RuntimeError, 'No enabled'):
             self.select(self.pair(enabled=False))

@@ -152,7 +152,13 @@ destination = '/srv/backup/mirrors/photos'
 | `monitor.extra` | Optional array of additional mount and UUID records. Every listed disk becomes mandatory for guarded jobs, even when no files go to it. |
 | `pair.enabled` | Boolean true or false, without quotes. At least one pair must be enabled. |
 | `pair.source` | Absolute Windows folder including drive letter. Use a folder below the drive root. |
-| `pair.destination` | Dedicated Linux pair directory. The program adds `current` and `history` itself. |
+| `pair.destination` | Linux directory relative to `storage.root` or an absolute path within it. For example, `'nas-backup'` creates a pair under the configured root. Use forward slashes. |
+
+With the storage volume mounted, run `python3 scripts/backup.py list` to
+inspect the resolved paths even before the storage root exists. Installation
+creates the writable root. The first baseline copy creates missing pair
+directories and their `current` and `history` folders. An existing mirror
+still requires successful verification before sync.
 
 Repeat the entire `[[pair]]` block for each folder. Active destinations
 must not overlap. For example, `mirrors/notes` and `mirrors/photos` can run
