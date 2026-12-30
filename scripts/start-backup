@@ -1,10 +1,24 @@
 #!/bin/bash
 set -eu
+
+# --- 1. Resolve the command link ---
+# The operator can invoke this from any directory. Follow the installed link
+# back to the checkout so the preflight and systemd service read the same
+# configuration.
 cd "$(dirname "$(readlink -f "$0")")/.."
+
+# Refuse to compete with an enabled running timer or active work. The Python
+# worker also acquires a lock because a separate process could start just after
+# this check.
 if systemctl is-active --quiet pi-backup.timer pi-backup.service pi-backup-baseline.service pi-backup-verify.service; then
     echo "A job or timer is active. Check status before starting." >&2
     exit 1
 fi
+
+# --- 2. Queue exactly one operation ---
+# Copy and verification are independent jobs. Show the selected pairs before
+# queuing the unit. The command returns when systemd accepts the request.
+# Inspect the journal for the final result.
 case "${1:-}" in
   '') unit=pi-backup-baseline ;;
   --verify) unit=pi-backup-verify ;;

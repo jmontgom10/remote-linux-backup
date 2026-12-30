@@ -1,10 +1,19 @@
 #!/usr/bin/python3
+
+# --- Reading map ---
+# Start with the __main__ block at the bottom to follow a command. It validates
+# the whole plan, then calls run once per enabled pair. The helpers above run
+# handle the storage rules and the two ways of launching rclone.
 import fcntl, json, os, shutil, subprocess, sys, time, re
 from pathlib import Path
 from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE
 
+# --- 1. Build the plan before changing any mirror ---
+# Keep the TOML order so a failure tells the operator which pairs were reached.
+# Check the shape of every entry, even disabled ones. Only enabled entries need
+# valid paths on this installation.
 def pairs():
     data = DATA
     selected = []
@@ -13,9 +22,20 @@ def pairs():
                 'Each pair needs source, destination and enabled')
         if not p['enabled']:
             continue
+
+        # --- Windows to SFTP ---
+        # A literal Windows path like D:\\Notes becomes desk:/D:/Notes. Reject
+        # ambiguous components before rclone sees them. The desk alias is
+        # created in the child environment below.
         src = p['source'].replace(chr(92),'/').rstrip('/')
         require(re.fullmatch(r'[A-Za-z]:/[^:*?"<>|]+',src) and
                 all(x and x.rstrip(' .')==x for x in src.split('/')[1:]),'Use an absolute Windows folder')
+
+        # --- Protect the destination tree ---
+        # Each pair owns current, history and its state files. An ancestor pair
+        # could otherwise archive or delete another pair's data. Resolve links
+        # and parent traversal before checking containment and comparing every
+        # earlier selection.
         root = Path(p['destination'])
         require(root.resolve()==root and (root==ROOT or
                 (root.is_relative_to(ROOT) and root.relative_to(ROOT).parts[0] not in
@@ -28,6 +48,10 @@ def pairs():
     require(selected,'No enabled pairs')
     return selected
 
+# --- 2. Decide whether synchronization is permitted ---
+# The marker binds a successful comparison to the SFTP host, login and source
+# path. Its location supplies the destination identity. This is a record of a
+# past check, not a checksum of the current contents.
 def identity(src):
     return json.dumps([REMOTE['host'],REMOTE['user'],src])
 
@@ -40,10 +64,18 @@ def require(ok, message):
     if not ok:
         raise RuntimeError(message)
 
+# --- Check the actual mounted volume ---
+# An ordinary directory can still exist when its disk is absent. Require an
+# exact mount point and UUID match before opening any lock or creating
+# directories on the destination.
 def drive(mount=MOUNT, expected=UUID):
     actual = subprocess.check_output(['findmnt','-nro','UUID','--mountpoint',str(mount)],text=True)
     require(expected and actual.strip() == expected, 'Wrong drive')
 
+# --- 3. Choose a transfer engine ---
+# Only live Pi copies and mirrors need the feedback loop. Import it here so
+# inventories, dry runs and local tests use a plain subprocess. Capture stdout
+# only for JSON inventories and let stderr reach the service journal.
 def rc(*args, capture=False):
     if PI and args[0] in ('copy','sync') and str(args[1]).startswith('desk:/') and '--dry-run' not in args:
         from adaptive import transfer
@@ -54,9 +86,15 @@ def rc(*args, capture=False):
         '--transfers','2','--checkers','4','--stats','1m','--stats-log-level','NOTICE',
         *args], check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
 
+# Sets contain relative filenames only. They estimate removals before a sync.
+# rclone itself decides which file contents need transferring.
 def files(path):
     return {item['Path'] for item in json.loads(rc('lsjson','-R','--files-only',path,capture=True))}
 
+# --- 4. Prune completed archive generations ---
+# Use the later of the UTC name and the directory modification time. A copied
+# file can carry a timestamp years older than its deletion. Leave symlinks and
+# unrecognized names alone. Only successful syncs call this function.
 def expire(history):
     for folder in history.iterdir():
         if folder.is_symlink() or not folder.is_dir():
@@ -68,16 +106,30 @@ def expire(history):
         if time.time() - max(archived.timestamp(),folder.stat().st_mtime) > 30*86400:
             shutil.rmtree(folder)
 
+# --- 5. Process one destination under an exclusive lock ---
+# The lock file can survive a reboot. The kernel lock on its open descriptor
+# determines ownership and is released on exit, including exception paths.
 def run(root, src, mode):
     require(root.resolve() == root and root.is_dir(), 'Invalid destination')
     with (root/'.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         current, history, verified = root/'current', root/'history', root/'.verified'
         require(not current.is_symlink() and not history.is_symlink(), 'Unsafe destination')
+
+        # --- Invalidate stale verification ---
+        # Sync must begin with a matching marker. A new copy or comparison
+        # removes it before doing any work. A failed comparison therefore cannot
+        # leave an older success authorizing another sync.
         if mode == 'sync':
             ready(root,src)
         else:
             verified.unlink(missing_ok=True)
+
+        # --- Measure risk before scheduling removals ---
+        # An empty listing can mean a missing source. Refuse it even if the
+        # intended change was to remove everything. For 30 existing files the
+        # limit is one. Replacing a file at the same path does not count as a
+        # removal.
         incoming = files(src)
         require(incoming, 'Empty source')
         current.mkdir(exist_ok=True)
@@ -86,6 +138,12 @@ def run(root, src, mode):
         limit = min(100,max(1,len(existing)//20))
         missing = existing - incoming
         print(mode, len(incoming),'source files,',len(missing),'destination-only',flush=True)
+
+        # --- Dispatch the requested operation ---
+        # Both write modes save displaced versions under a fresh timestamp. Sync
+        # also delays removals until after transfers and passes the limit to
+        # rclone in case the source changes after our inventory. Verification
+        # reads both sides and records success only after rclone exits cleanly.
         archive = history / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
         options = ['--backup-dir',archive,'--create-empty-src-dirs']
         if mode == 'sync':
@@ -100,6 +158,10 @@ def run(root, src, mode):
                 verified.write_text(identity(src))
         print(mode,'completed',flush=True)
 
+# --- 6. Command entry point ---
+# Restrict new files to the service account. Supply the SFTP settings through
+# the environment so subprocesses can use the desk alias without a shared rclone
+# configuration. Disable remote shell commands on Windows.
 if __name__ == '__main__':
     os.umask(0o077)
     mode, = sys.argv[1:]
@@ -110,6 +172,10 @@ if __name__ == '__main__':
         KEY_FILE=REMOTE['key'],KNOWN_HOSTS_FILE=REMOTE['known_hosts'],
         DISABLE_HASHCHECK='true',SHELL_TYPE='none')
     os.environ.update({'RCLONE_CONFIG_DESK_'+k:v for k,v in settings.items()})
+
+    # Check every pair before the first sync writes anything. The list and ready
+    # commands stop here, so their success says nothing about network
+    # reachability.
     selected = pairs()
     for root,src in selected:
         print(src,'->',root,flush=True)
@@ -117,6 +183,11 @@ if __name__ == '__main__':
             ready(root,src)
     if mode in ('list','ready'):
         sys.exit(0)
+
+    # --- Serialize the whole plan ---
+    # A second job must fail immediately instead of waiting and running against
+    # stale assumptions. Preview takes the same lock but bypasses run so it
+    # cannot clear a verification marker or expire history.
     with (ROOT/'.run-lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
         for root,src in selected:

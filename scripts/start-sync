@@ -1,10 +1,20 @@
 #!/bin/bash
 set -eu
+
+# --- 1. Exclude overlapping jobs ---
+# Follow the command link to the checkout. Do not begin a mirror while the
+# initial copy or verification could be changing its state. The worker repeats
+# the readiness check at execution time.
 cd "$(dirname "$(readlink -f "$0")")/.."
 if systemctl is-active --quiet pi-backup-baseline.service pi-backup-verify.service pi-backup.service; then
     echo 'Wait for the current job to finish.' >&2
     exit 1
 fi
+
+# --- 2. Require verification before either kind of sync ---
+# Check every selected pair before touching the timer. The default enables
+# recurring runs across reboots. The once option waits for one foreground
+# systemctl request and leaves any existing timer setting unchanged.
 python3 scripts/backup.py ready
 case "${1:-}" in
   '') sudo -n systemctl enable --now pi-backup.timer

@@ -1,0 +1,221 @@
+# How Remote Linux Backup works
+
+[User's guide](users-guide.md) · [Project overview](../README.md)
+
+Start with one question. **What happens when I type `start-backup`?**
+The command selects a systemd job, the job starts a supervisor, and the
+supervisor launches a worker. The worker decides what should happen to
+each folder. Only rclone transfers file contents.
+
+## Follow a job across files
+
+```mermaid
+flowchart TD
+    B["start-backup"] --> C["baseline service"]
+    V["start-backup --verify"] --> D["verify service"]
+    S["start-sync"] --> T["persistent 30-minute timer"]
+    T --> M["sync service"]
+    O["start-sync --once"] --> M
+    C --> G["guard.py"]
+    D --> G
+    M --> G
+    G --> W["backup.py"]
+    F["settings.py reads backup.toml"] -.-> G
+    F -.-> W
+    W -->|Pi copy or sync| A["adaptive.py"]
+    A --> R["rclone"]
+    W -->|other operations| R
+    R -->|SFTP reads| H["Windows source"]
+    R -->|local reads and writes| L["Linux current and history"]
+```
+
+The arrows show control or access. File data travels from Windows to Linux.
+No Windows backup agent or Samba share is required. Samba can expose files
+separately if the administrator grants access. One checkout supports one
+remote Windows host and multiple folder pairs.
+
+| Begin here | Next file | Question answered |
+| --- | --- | --- |
+| [start-backup](../scripts/start-backup) | [baseline unit](../systemd/pi-backup-baseline.service) or [verify unit](../systemd/pi-backup-verify.service) | Which mode runs after the shell returns? |
+| [start-sync](../scripts/start-sync) | [timer](../systemd/pi-backup.timer) and [sync unit](../systemd/pi-backup.service) | When can a mirror change or remove files? |
+| [guard.py](../scripts/guard.py) → `guard()` | [backup.py](../scripts/backup.py) → `__main__` | Who stops a job and who owns its data? |
+| [settings.py](../scripts/settings.py) | [configuration template](../backup.example.toml) | Where do host, mount and source values come from? |
+| `backup.py` → `run()` → `rc()` | [adaptive.py](../scripts/adaptive.py) → `transfer()` | Which operations have a bandwidth limit? |
+| [stop-backup](../scripts/stop-backup) and [stop-sync](../scripts/stop-sync) | systemd | Which jobs stop and which schedule survives? |
+
+## Installation and process boundaries
+
+[install.sh](../scripts/install.sh) runs as the backup account, resolves the
+real checkout, checks dependencies and runs a Python preflight. That preflight
+imports the same settings and validators as a job. It checks mounted devices,
+sensors and local file readability. Only a remote listing or transfer proves
+that Windows accepts the key.
+
+The installer substitutes the checkout, user, mount and writable root into
+unit templates in a temporary directory. It validates them with
+`systemd-analyze verify`, installs them in `/etc/systemd/system` and creates
+four links under `/usr/local/bin`. This explains why a script edit takes
+effect on the next invocation but a template edit requires reinstallation.
+The old activation hook is retired. Nothing schedules sync after verification.
+
+The three services are systemd oneshots with no start timeout. They run as
+the installing user in the checkout with journal access, a private temporary
+directory, restrictive file permissions, read-only home and a write exception
+for the storage root. `RequiresMountsFor` orders startup after the mount.
+UUID validation separately detects the wrong disk. Network readiness does
+not guarantee that the desktop is awake.
+
+The guard is the main service process. Its children include a kernel journal
+reader and the Python worker, which in turn starts rclone. On guard failure,
+systemd stops remaining processes in the service control group. A manual
+invocation of the Python worker bypasses that supervision. Use the commands
+for live jobs.
+
+## Inside backup.py
+
+Read section 6, **Command entry point**, first. Then follow the numbered
+helpers in the source.
+
+1. **Build the plan.** `settings.py` loads the checkout's private TOML at
+   import time. `pairs()` checks entry keys, ignores disabled paths, converts
+   Windows drive syntax to SFTP syntax and rejects overlapping destinations.
+   A pair may own the entire root only when no other pair is enabled.
+2. **Decide whether synchronization is permitted.** `drive()` checks the exact
+   primary mount. `ready()` requires an existing current directory and a
+   regular verification marker containing the JSON identity of host, user
+   and normalized source. Sync checks all pairs before processing the first
+   and repeats the check inside each pair lock.
+3. **Choose a transfer engine.** The worker sets the `desk` SFTP remote in
+   environment variables. It supplies key and known-hosts paths, disables
+   remote shell commands and uses `--config /dev/null`. `rc()` dispatches
+   live Pi writes to the controller. Plain subprocesses handle inventory,
+   verification, preview and non-Pi operations.
+4. **Prune completed archive generations.** `expire()` runs only after a
+   successful sync for that pair. See the retention rules below.
+5. **Process one destination.** `run()` inventories relative file paths with
+   recursive `lsjson --files-only`, rejects an empty source, prepares the
+   directories and chooses the operation. The path sets use memory in
+   proportion to the file count, regardless of total bytes.
+6. **Serialize the plan.** The entry point takes an exclusive nonblocking
+   `.run-lock` across the pair loop. `run()` also locks each destination's
+   `.lock`. Open descriptors own the locks. A leftover filename alone does
+   not indicate a running job. The first error ends the run. Earlier pair
+   changes remain, and later pairs may not have started.
+
+### What each mode changes
+
+| Mode | Operation and effect |
+| --- | --- |
+| `list` | Check local mount and configuration, print enabled pairs and exit. |
+| `ready` | Also check each verification marker. Neither mode checks Windows connectivity. |
+| `preview` | Acquire the run lock and simulate `copy --dry-run`. No data transfer, sync deletion plan or verification. |
+| `copy` | Clear prior verification for the pair. Add or replace files, archive displaced versions and retain destination-only files. |
+| `verify` | Clear prior verification and run `check --download` against both sides. Write a new marker only on success. It can create missing container directories but never repairs contents. |
+| `sync` | Require verification. Archive changes, mirror removals after transfers, then expire eligible history. The marker persists across syncs. |
+
+### A concrete file lifecycle
+
+Suppose `D:\Test\notes\plan.txt` is mirrored under `/srv/backup/mirrors/notes`.
+After copying version A, verifying, synchronizing version B and then deleting
+the source during a later sync, the pair might look like this.
+
+```text
+mirrors/
+  .run-lock
+  notes/
+    .lock
+    .verified
+    current/                            plan.txt is now absent
+    history/
+      20261229T100000.000000Z/plan.txt  version A, replaced by B
+      20261229T103000.000000Z/plan.txt  version B, later deleted
+```
+
+This example assumes other source files remain. An empty source is refused.
+Archive directories contain only displaced files. A timestamp identifies
+the start of the operation for that pair. Each successful sync removes
+recognized, non-symlink generations older than 30 days measured from the
+later of the UTC name and directory modification time. Cleanup can occur
+later if sync is disabled or failing.
+
+### How deletion protection works
+
+```text
+missing = paths in current minus paths in the source
+limit   = min(100, max(1, floor(number of current files / 20)))
+```
+
+For 30 existing files the limit is 1. For 200 it is 10. For 10,000 it is
+100. Exceeding the limit rejects the pair before sync. The worker also
+passes `--max-delete` and `--delete-after` to rclone because the source
+can change between inventory and transfer. Same-path replacements do not
+count. A rename may appear as an addition and a deletion. These checks
+cannot make a changing source into an atomic snapshot. A failure can leave
+partial progress.
+
+## Two independent monitoring loops
+
+### The guard decides whether work may continue
+
+[guard.py](../scripts/guard.py) follows new kernel messages and reads the
+worker's combined output. A selector multiplexes the two pipes. Separate
+buffers preserve incomplete lines between reads. The guard checks error
+patterns, worker exit status and loss of the kernel stream.
+
+About every three seconds it compares mounted UUIDs, mount IDs and device
+numbers against the starting state. Pi mode also records USB parent device
+numbers when available. Every configured extra mount must stay present.
+The kernel filter is system-wide, so even an unrelated USB reset may stop
+the job. These checks supplement periodic sampling.
+
+In Pi mode, active low bits of `get_throttled`, missing sensor readings or
+temperatures outside the open interval 0–75°C stop the job. Historical
+upper bits alone do not. Normal readings are logged about every 30 seconds.
+The guard checks again before accepting worker success. `PAUSED` means
+termination with a failure status. There is no suspended process to unfreeze.
+
+### The controller decides how fast a Pi transfer may run
+
+[adaptive.py](../scripts/adaptive.py) runs inside the worker for each live
+Pi copy or sync. It launches one transfer with two checkers and multithreaded
+streams disabled. It uses a random per-process credential to control rclone
+on loopback port 15572. The listener exists only during that process.
+
+| CPU reading | Ceiling in MiB/s |
+| --- | ---: |
+| Below 60°C | 8 |
+| 60 to below 64°C | 6 |
+| 64 to below 67°C | 5 |
+| 67 to below 69°C | 4 |
+| 69 to below 71°C | 3 |
+| 71 to below 73°C | 2 |
+| 73 to below 75°C | 1 |
+| 75°C or above | Stop |
+
+The initial rate is at most 5 MiB/s. Every ten seconds the controller reads
+statistics and temperature, applies reductions immediately and confirms
+the configured byte rate. Increases require 60 seconds of samples at least
+2°C below the lower edge of the current band. Each increase is one step.
+For example, 68°C reduces a 5 MiB/s transfer to 4. Returning to 66°C holds
+it there. Staying at or below 65°C for a minute allows 5 again.
+
+A log line's `actual` describes the preceding interval. `limit` describes
+the new setting. `bytes` starts over with each rclone process. A reported
+transfer error or lost control connection aborts the child. Verification
+has no adaptive bandwidth cap, though the service guard still supervises it.
+
+## Scheduling, recovery and test boundaries
+
+The [timer](../systemd/pi-backup.timer) uses the server's wall clock at
+minutes 00 and 30. Persistence permits a catch-up invocation when activated.
+An already running service is not started again. A failed job has no
+immediate service restart. A still-enabled timer can try again at its next
+tick. Stop it before investigating repeated failures.
+
+[The recovery test](../scripts/test_backup.py) exercises real local rclone
+operations in a temporary tree. [Controller tests](../scripts/test_adaptive.py)
+exercise simulated time and optionally an actual rate change. Neither proves
+that a production dataset is recoverable. File copies do not preserve a
+complete Windows installation, open application state or independent
+off-device history. See the [restore walkthrough](users-guide.md#restore-a-file)
+for an operator check.

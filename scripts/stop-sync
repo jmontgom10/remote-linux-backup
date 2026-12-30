@@ -1,5 +1,10 @@
 #!/bin/bash
 set -eu
+
+# --- Stop future runs before interrupting an existing pass ---
+# A timer and the job it launches have separate lifetimes. Disable the schedule
+# first, including at reboot, then ask systemd to stop the worker. Changes
+# already made by a partial pass are not rolled back.
 sudo -n systemctl disable --now pi-backup.timer
 sudo -n systemctl stop pi-backup.service
 echo 'Sync stopped and timer disabled.'

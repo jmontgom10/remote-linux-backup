@@ -1,14 +1,27 @@
 #!/bin/bash
 set -euo pipefail
+
+# --- 1. Choose the installation account and checkout ---
+# The service runs as the caller and the command links point back here. Running
+# the whole installer as root would select the wrong home and SSH identity. Only
+# machine-wide installation steps use sudo.
 base=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$base"
 user=$(id -un)
 [[ $EUID != 0 ]] || { echo 'Run as the backup account with sudo access.' >&2; exit 1; }
+
+# Seed a private template once and stop. A second installation must preserve any
+# host-specific keys, mount choices and folder pairs already configured.
 if [[ ! -f backup.toml ]]; then
     install -m600 backup.example.toml backup.toml
     echo 'Created backup.toml. Edit it and rerun this installer.'
     exit 1
 fi
+
+# --- 2. Check platform requirements ---
+# The units read kernel events through the journal. Install missing transfer and
+# mount tools on apt-based systems. Importing tomllib separately catches
+# distributions whose default Python is too old.
 command -v systemctl >/dev/null
 getent group systemd-journal >/dev/null
 if ! command -v rclone >/dev/null || ! command -v python3 >/dev/null || ! command -v findmnt >/dev/null; then
@@ -18,12 +31,22 @@ if ! command -v rclone >/dev/null || ! command -v python3 >/dev/null || ! comman
 fi
 python3 -c 'import tomllib' || { echo 'Python 3.11+ required'; exit 1; }
 chmod 600 backup.toml
+
+# --- 3. Reuse the application preflight ---
+# The embedded Python reads the same settings as a job and tests local
+# prerequisites without transferring files. Its stdout is a two-field protocol
+# with Bash. Keep diagnostic output on stderr and reject unsupported path
+# characters before template substitution.
 config=$(PYTHONPATH=scripts python3 -c '
 from settings import ROOT, MOUNT, REMOTE
 from backup import drive, pairs
 from guard import sensors, devices
 from pathlib import Path
 import re
+
+# Fail before any system-wide changes if a required device or sensor is
+# unavailable. Opening the SSH files checks readability only. The preview will
+# exercise authentication against the remote machine.
 drive()
 devices()
 sensors(False)
@@ -35,24 +58,43 @@ for p in (ROOT,MOUNT):
 print(MOUNT, ROOT)')
 read -r mount root <<< "$config"
 [[ $base =~ ^/[a-zA-Z0-9_./-]+$ && $user =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || exit 1
+
+# --- 4. Prepare the service definitions ---
+# Do not replace the command links while an existing job is running. The output
+# directory must already be usable before systemd can grant write access to it
+# inside the service sandbox.
 if systemctl is-active --quiet pi-backup.timer pi-backup.service pi-backup-baseline.service pi-backup-verify.service; then
     echo 'Stop existing backup and sync jobs before installation.'
     exit 1
 fi
 if [[ ! -d $root ]]; then mkdir -p -m 700 "$root"; fi
 [[ -w $root ]]
+
+# Render all units into a temporary directory. Validate the set before copying
+# any of them. The EXIT trap removes only generated files and their temporary
+# directory.
 stage=$(mktemp -d)
 trap 'rm -f "$stage"/pi-backup*.service "$stage"/pi-backup.timer; rmdir "$stage"' EXIT
 for file in systemd/*.service systemd/*.timer; do
     sed -e "s|@BASE@|$base|g;s|@USER@|$user|g;s|@MOUNT@|$mount|g;s|@ROOT@|$root|g" "$file" > "$stage/${file##*/}"
 done
 systemd-analyze verify "$stage"/*
+
+# --- 5. Check command ownership ---
+# A prior release installed standalone scripts. Accept those carrying the
+# project identifier or links already targeting this checkout. Refuse unexpected
+# command collisions before installing units.
 for name in start-backup stop-backup start-sync stop-sync; do
     dst=/usr/local/bin/$name
     if [[ -e $dst && $(readlink -f "$dst") != "$base/scripts/$name" ]]; then
         grep -q 'pi-backup' "$dst" || { echo "Refusing to replace $dst"; exit 1; }
     fi
 done
+
+# --- 6. Publish the validated installation ---
+# Install the rendered units and link the four commands directly to their
+# tracked scripts. Retire the old automatic activation hook. Every installation
+# ends with scheduling disabled so the operator controls the first sync.
 sudo install -m644 "$stage"/* /etc/systemd/system/
 for name in start-backup stop-backup start-sync stop-sync; do
     sudo ln -sfnT "$base/scripts/$name" "/usr/local/bin/$name"

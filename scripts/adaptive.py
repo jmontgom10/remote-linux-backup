@@ -3,6 +3,10 @@ import base64, bisect, http.client, json, os, secrets, subprocess, time
 from datetime import datetime, timezone
 from guard import sensors, check
 
+# --- 1. Translate temperature into a speed ceiling ---
+# The six boundaries split Celsius readings into seven bands. Higher indices are
+# slower. At exactly 67 C, bisect_right chooses index 3 and a ceiling of 4
+# MiB/s. Index 2 starts a new process at 5 MiB/s.
 LEVELS = (8,6,5,4,3,2,1)
 LIMITS = (60,64,67,69,71,73)
 MIB = 1024**2
@@ -12,10 +16,19 @@ class Controller:
         self.index = 2
         self.cool = None
 
+    # The caller supplies monotonic seconds. This keeps elapsed time independent
+    # of clock corrections and lets tests run a minute of cooldown without
+    # sleeping.
     def update(self, temp, now):
         check(0 < temp < 75, f'CPU {temp} C')
         target = bisect.bisect_right(LIMITS,temp)
         reason = 'hold'
+
+        # --- React quickly to heating, slowly to cooling ---
+        # Skip as many levels as necessary when heating. To regain one level,
+        # all samples for a minute must stay at least two degrees below the
+        # lower edge of the current band. A warmer sample cancels the waiting
+        # period.
         if target > self.index:
             self.index = target
             self.cool = None
@@ -31,10 +44,18 @@ class Controller:
             self.cool = None
         return LEVELS[self.index], reason
 
+# --- 2. Start one controllable rclone child ---
+# The argument list already contains the operation and paths. A fresh random
+# password limits access to this process's local control endpoint. Keep the
+# credential in the child environment and out of the logged command line.
 def transfer(cmd, simulate=False):
     password = secrets.token_hex(24)
     env = dict(os.environ,RCLONE_RC_USER='local',RCLONE_RC_PASS=password)
     auth = base64.b64encode(('local:'+password).encode()).decode()
+
+    # Each POST calls one rclone core method. Bound network waits and close the
+    # connection on every exit. A bad response must stop the transfer rather
+    # than leave it running at an unconfirmed speed.
     def rpc(method, **params):
         conn = http.client.HTTPConnection('127.0.0.1',15572,timeout=4)
         try:
@@ -46,6 +67,10 @@ def transfer(cmd, simulate=False):
         finally:
             conn.close()
 
+    # --- 3. Apply a safe initial ceiling before sending data ---
+    # Take a real sample even during the live test. Use the same monotonic time
+    # base here and in every update so the first tick cannot accidentally
+    # satisfy the cooldown delay.
     control = Controller()
     temp,flags = sensors(False)
     rate,_ = control.update(temp,time.monotonic())
@@ -55,6 +80,11 @@ def transfer(cmd, simulate=False):
     count = 0
     tick = 0
     try:
+
+        # --- 4. Observe and adjust the running transfer ---
+        # Allow a short startup window for the listener to bind. If a tiny file
+        # finishes before the listener responds, the process exit status still
+        # decides success. A later connectivity loss is a fault.
         while proc.poll() is None:
             try:
                 stats = rpc('stats')
@@ -68,11 +98,21 @@ def transfer(cmd, simulate=False):
             now = time.monotonic()
             temp,flags = sensors(False)
             check(not stats['errors'],'rclone reported errors')
+
+            # The optional test substitutes a warm reading after the first tick.
+            # In either mode read back the enforced byte rate, even on ticks
+            # with no adjustment.
             new,reason = control.update(72 if simulate and tick else temp,now)
             if new!=rate:
                 rpc('bwlimit',rate=f'{new}M')
                 rate = new
             check(rpc('bwlimit')['bytesPerSecond']==rate*MIB,'bandwidth mismatch')
+
+            # --- 5. Report measured throughput ---
+            # The average covers the interval that just ended. The limit
+            # describes the interval about to begin. Log every third ten-second
+            # tick and whenever the rate changes. Anchor deadlines to the start
+            # to avoid accumulating RPC latency.
             total = stats['bytes']
             speed = (total-count)/MIB/(now-previous)
             if tick%3==0 or reason!='hold' or simulate:
@@ -89,6 +129,11 @@ def transfer(cmd, simulate=False):
         if simulate:
             check(tick>=3 and rate==2 and 1.6<speed<2.4,'live change not verified')
     finally:
+
+        # --- 6. Clean up after controller failure ---
+        # An exception can leave the child transferring. Request termination
+        # first, then force it to exit after five seconds so the next job can
+        # bind the port.
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -96,4 +141,3 @@ def transfer(cmd, simulate=False):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-

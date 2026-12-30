@@ -4,6 +4,10 @@ import sys, os, re, selectors, subprocess, time
 from pathlib import Path
 from settings import PI, DEVICES
 
+# --- 1. Convert a fault into a service failure ---
+# This supervisor runs for copy, verification and sync. PAUSED means the guard
+# exits unsuccessfully. systemd then stops remaining processes in the unit.
+# Resuming requires a new invocation.
 def check(ok, reason):
     if not ok:
         raise SystemExit('PAUSED: ' + reason)
@@ -11,6 +15,10 @@ def check(ok, reason):
 def output(*args):
     return subprocess.check_output(args, text=True, timeout=5).strip()
 
+# --- 2. Check current hardware conditions ---
+# Pi temperatures arrive in thousandths of a degree. The low four bits of
+# get_throttled describe current conditions. Upper historical bits may stay set
+# after a past event and should not block an otherwise healthy run.
 def sensors(log):
     if not PI:
         return None, None
@@ -22,6 +30,11 @@ def sensors(log):
     check(not (int(flags.split('=')[1],16) & 15), flags)
     return temp/1000,flags
 
+# --- 3. Fingerprint each mount ---
+# The UUID confirms the expected filesystem. The mount ID and device numbers
+# help detect removal and reattachment even when the same filesystem returns. On
+# the Pi, walk up the block device tree to include the USB device number when
+# available.
 def devices():
     result = []
     for device in DEVICES:
@@ -38,7 +51,15 @@ def devices():
                     break
     return result
 
+# These kernel messages are system-wide. A reset on another USB device can
+# therefore stop an otherwise healthy transfer. Review the kernel log before
+# deciding whether a retry is safe.
 fault = re.compile(r'under.?voltage|over.?current|usb .*disconnect|reset .*usb|I/O error|EXT4-fs (error|warning)|buffer i/o|offline device|error -[0-9]+|aborted journal',re.I)
+
+# --- 4. Subscribe before starting the worker ---
+# Follow new kernel messages only. Register both output pipes with one selector
+# so a quiet transfer cannot prevent us from noticing a device fault. Save the
+# original mount fingerprint before launching backup.py.
 def guard():
     sel = selectors.DefaultSelector()
     kernel = subprocess.Popen(['journalctl','-k','-f','-n','0','-o','cat','--no-pager'],
@@ -51,6 +72,11 @@ def guard():
     job = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),sys.argv[1] if len(sys.argv)>1 else 'copy'],
                            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     sel.register(job.stdout,selectors.EVENT_READ,'copy')
+
+    # --- 5. Reassemble complete lines ---
+    # A pipe read can split a word or return several messages at once. Keep
+    # separate unfinished lines for the kernel and the worker. The copy label is
+    # used for the worker in all modes.
     pending = dict(kernel=b'',copy=b'')
     report = time.monotonic()+30
     poll = time.monotonic()+3
@@ -68,12 +94,21 @@ def guard():
                 else:
                     print(line,flush=True)
                     check(not re.search(r'^(ERROR|CRITICAL|FATAL|PANIC)\s*[: ]|Errors:\s+[1-9]',line),line)
+
+            # --- 6. Confirm completion ---
+            # Only the worker may close its pipe normally. Wait for its exit
+            # status and sample the hardware once more before ending the journal
+            # subscription.
             if not block:
                 check(job.wait()==0,'copy failed')
                 sensors(True)
                 check(devices()==original,'USB devices changed')
                 kernel.terminate()
                 return
+
+        # Timed checks also run when neither pipe produces data. Sample about
+        # every three seconds but log normal readings only every thirty seconds.
+        # A failed check stops the job regardless of the reporting interval.
         now = time.monotonic()
         if now >= poll:
             sensors(now>=report)

@@ -1,0 +1,344 @@
+# Remote Linux Backup user's guide
+
+[Architecture](architecture.md) · [Project overview](../README.md) · [Configuration template](../backup.example.toml)
+
+Use this guide to pull ordinary files from Windows into a Linux mirror.
+**Start with a small folder containing at least two disposable files.**
+A sync can remove files from the mirror. Keep an independent copy of
+important data, including anything you intend to restore.
+
+[Setup](#set-up-the-two-computers) · [Configuration](#configure-the-checkout) ·
+[First run](#run-your-first-backup) · [Commands](#command-reference) ·
+[Monitoring](#monitor-a-job) · [Recovery](#restore-a-file) ·
+[Troubleshooting](#troubleshooting) · [Maintenance](#update-or-uninstall)
+
+## Set up the two computers
+
+**On Windows**, create your test folders, enable an OpenSSH server with
+SFTP, and grant a dedicated account read and list access to the selected
+folders. Make sure the Linux host can reach SSH on port 22. The application
+does not configure the Windows service, user permissions or firewall.
+Keep the desktop awake for the entire job, including verification. Locking
+the screen is fine if the computer stays awake.
+
+**On Linux**, use the ordinary account that will run the service. It needs
+sudo access for installation and service control. The server needs Bash,
+Git, systemd with a systemd-journal group, OpenSSH client tools, Python
+3.11 or newer at `/usr/bin/python3`, util-linux and rclone with SFTP support.
+Pi monitoring also needs `vcgencmd` and the CPU thermal sensor. The installer
+can install missing Python, util-linux and rclone on apt-based systems. On
+other systems install them first. Use one checkout per host.
+
+### Establish unattended SFTP access
+
+If you already have a working key, reuse its path below. Otherwise choose
+an unused filename and create a dedicated key as the Linux service user.
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/backup_reader
+```
+
+Install only the public `.pub` file contents for the Windows account in
+the authorized keys file used by its SSH server. Keep the private key on
+Linux. The service must be able to use it without a passphrase prompt.
+The software does not configure an agent for you.
+
+Before accepting the host for the first time, compare the fingerprint
+shown by SFTP with the fingerprint obtained independently from the Windows
+host. For example, an administrator can display the Ed25519 fingerprint
+on Windows using PowerShell.
+
+```powershell
+ssh-keygen.exe -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"
+```
+
+Use the same hostname and key in the following Linux checks and in TOML.
+Substitute your account and hostname. If a different key type is offered,
+check that key's fingerprint before accepting it.
+
+```bash
+sftp -i ~/.ssh/backup_reader backup-reader@desktop.example.org
+```
+
+At the SFTP prompt, run `ls /D:/Test/notes` and then `bye`. Confirm that
+a new session works unattended with host key checking enabled.
+
+```bash
+printf 'ls /D:/Test/notes\n' | sftp -b - -oBatchMode=yes \
+  -oStrictHostKeyChecking=yes -oIdentitiesOnly=yes \
+  -i ~/.ssh/backup_reader backup-reader@desktop.example.org
+```
+
+### Prepare Linux storage
+
+Use an already mounted local filesystem with a stable UUID. In this guide
+the mount is `/srv/backup`. Substitute the actual mount everywhere. Check
+that the output identifies the intended disk before creating any folder.
+
+```bash
+findmnt -o TARGET,SOURCE,UUID,OPTIONS --mountpoint /srv/backup
+df -h /srv/backup
+```
+
+Record the filesystem UUID. Make the mount persistent across reboots and
+choose a dedicated writable root below it. For a **new** root only, an
+administrator can create it for the current account with the following command.
+
+```bash
+sudo install -d -m 700 -o "$(id -un)" -g "$(id -gn)" /srv/backup/mirrors
+```
+
+Allow room for the current copy and replaced or deleted versions. Keep this
+root outside the checkout. Use simple paths containing letters, numbers,
+slashes, dots, underscores and hyphens for the mount, root and checkout.
+Do not use symlinks for backup destinations.
+
+## Configure the checkout
+
+On a new server, choose a permanent location and run the following commands.
+On an existing installation, change into its checkout and preserve its
+private configuration. All subsequent Linux examples assume this directory.
+
+```bash
+git clone https://github.com/jmontgom10/remote-linux-backup.git
+cd remote-linux-backup
+cp -n backup.example.toml backup.toml
+chmod 600 backup.toml
+nano backup.toml
+```
+
+Only `backup.toml` in the **Linux checkout** configures the running server.
+The template is tracked in Git. The private file is ignored. Back it up
+separately. Use single quotes around Windows paths to preserve backslashes.
+
+```toml
+[remote]
+host = 'desktop.example.org'
+user = 'backup-reader'
+key = '~/.ssh/backup_reader'
+known_hosts = '~/.ssh/known_hosts'
+
+[storage]
+mount = '/srv/backup'
+uuid = 'replace-with-the-UUID-from-findmnt'
+root = '/srv/backup/mirrors'
+
+[monitor]
+raspberry_pi = false
+# extra = [{ mount = '/srv/media', uuid = 'another-filesystem-UUID' }]
+
+[[pair]]
+enabled = true
+source = 'D:\Test\notes'
+destination = '/srv/backup/mirrors/notes'
+
+[[pair]]
+enabled = false
+source = 'D:\Test\photos'
+destination = '/srv/backup/mirrors/photos'
+```
+
+| Field | What to enter |
+| --- | --- |
+| `remote.host` and `remote.user` | The Windows host and SFTP login that worked above. All pairs use the same account. |
+| `remote.key` and `remote.known_hosts` | Linux paths to the private key and the file containing the trusted Windows host key. A leading tilde means the service user's home. |
+| `storage.mount` and `storage.uuid` | The exact Linux mount point and filesystem UUID, independent of device letters. |
+| `storage.root` | Dedicated directory below the mount. The service receives write access here. |
+| `monitor.raspberry_pi` | Set true only with functioning Pi sensors. Enables hardware checks and adaptive copy and sync speeds. |
+| `monitor.extra` | Optional array of additional mount and UUID records. Every listed disk becomes mandatory for guarded jobs, even when no files go to it. |
+| `pair.enabled` | Boolean true or false, without quotes. At least one pair must be enabled. |
+| `pair.source` | Absolute Windows folder including drive letter. Use a folder below the drive root. |
+| `pair.destination` | Dedicated Linux pair directory. The program adds `current` and `history` itself. |
+
+Repeat the entire `[[pair]]` block for each folder. Active destinations
+must not overlap. For example, `mirrors/notes` and `mirrors/photos` can run
+together. `mirrors` and `mirrors/notes` cannot. Never reuse an existing pair's
+directory for unrelated content. A pair can use the storage root itself
+only when it is the sole enabled pair.
+
+### Install and inspect
+
+```bash
+./scripts/install.sh
+python3 scripts/backup.py list
+./scripts/preview.sh
+```
+
+The installer must run as the regular account. It invokes sudo where needed.
+If the private file was missing it creates a template and exits. Edit it
+before rerunning. Success leaves scheduling disabled. Confirm every listed
+source and destination before proceeding. Preview simulates a copy, including
+remote access. It does not verify file contents or forecast mirror deletions.
+
+## Run your first backup
+
+1. Run `start-backup`. It queues a background copy and returns immediately.
+   Watch `journalctl -fu pi-backup-baseline`. Press Ctrl+C to leave the log
+   viewer without stopping the job. Wait for a successful finish.
+2. Run `start-backup --verify`. Watch `journalctl -fu pi-backup-verify`
+   until the service finishes successfully. This reads both sides in full.
+   Budget time for a second read of the Windows dataset. Avoid changing files
+   during the check.
+3. Run `python3 scripts/backup.py ready`. A successful exit confirms that all
+   selected pairs have matching verification records. It does not compare
+   files again. If the comparison failed, investigate before going further.
+4. On the disposable test source, edit one file and add a second file.
+   Run `start-sync --once` and inspect the pair's `current` and `history`.
+   Delete one disposable source file, leaving at least one other file,
+   and repeat the one-time sync. Practice the restore below.
+5. Only when satisfied, run `start-sync` to enable the schedule. Check
+   `systemctl list-timers pi-backup.timer` for the next run. To keep manual
+   control, skip this step.
+
+**What a completed copy means:** Files already matching by size and
+modification time are normally skipped. A copy retains destination-only
+files. A subsequent full comparison can therefore fail if the Windows
+source changed during an interruption. Inspect those differences before
+making any removal decision.
+
+## Command reference
+
+| Command | When to use it |
+| --- | --- |
+| `start-backup` | Start or resume a copy of every enabled pair. No automatic verification or timer activation. |
+| `start-backup --verify` | Start a separate background comparison. A fresh copy or verification clears prior approval for each processed pair. |
+| `stop-backup` | Interrupt the baseline copy or verification. Does not disable the sync timer. |
+| `start-sync --once` | Wait for one real mirror pass, including eligible deletions. Leaves the current timer setting alone. |
+| `start-sync` | Enable the timer now and at boot. A missed run can start immediately. |
+| `stop-sync` | Disable future runs and stop a running mirror. Does not stop a baseline. |
+| `python3 scripts/backup.py list` | Show enabled pairs after local validation. |
+| `python3 scripts/backup.py ready` | Check the selected verification records. |
+| `./scripts/preview.sh` | Dry-run a copy. No source file changes. |
+
+The four installed commands work from any directory. They use noninteractive
+sudo. If sudo requires a password, run `sudo -v` in your own terminal first.
+The schedule runs at minutes 00 and 30 of each hour in server time. It does
+not watch files continuously. A long job skips overlapping starts. There is
+no wake-on-LAN or instant retry when a sleeping computer returns.
+
+## Monitor a job
+
+```bash
+systemctl status pi-backup-baseline pi-backup-verify pi-backup.service pi-backup.timer
+journalctl -u pi-backup-baseline -u pi-backup-verify -u pi-backup.service -n 40 --no-pager
+systemctl is-enabled pi-backup.timer
+```
+
+Read the unit name and most recent timestamps together. A previous failure
+can still appear in the journal after a successful retry.
+
+| Display | Interpretation |
+| --- | --- |
+| `activating (start)` on a worker | The oneshot is running. |
+| `inactive` and successful finish | The job completed and no worker remains. |
+| `failed` or `PAUSED` | Examine the preceding error. A deliberate safety stop can appear as a failure. |
+| Timer `active (waiting)` | The scheduler is armed. A worker may be idle. |
+| Timer `disabled` | It is not enabled at boot. Check active state too, or use `stop-sync` to stop both. |
+
+From Windows, the optional helper uses a **separate Windows-to-Linux SSH
+connection**. Set up that key and trusted host entry before using it.
+
+```powershell
+.\scripts\status.ps1 -Server 'operator@backup-server' -Identity "$HOME\.ssh\backup_server"
+```
+
+Alternatively set `$env:BACKUP_SERVER` and `$env:BACKUP_IDENTITY` before
+running `.\scripts\status.ps1`. This reads service state and recent logs.
+
+### Pi performance
+
+Normal temperature messages appear about every 30 seconds. The guard samples
+more often and stops at 75°C or an active power flag. Copy and sync start at
+up to 5 MiB/s, with adjustments between 1 and 8 MiB/s. Verification can run
+faster. Example reading from the controller:
+
+```text
+CPU=68.00C limit=4MiB/s actual=4.98MiB/s bytes=52428800 throttled=0x0 USB=ok heat
+```
+
+The last interval averaged 4.98 MiB/s. The next limit is 4 because the CPU
+warmed up. Byte counts are per transfer process. The [control algorithm](architecture.md#two-independent-monitoring-loops)
+explains the thresholds and cooldown.
+
+## Restore a file
+
+1. Run `stop-sync` and `stop-backup` before inspecting versions. Identify
+   the pair's configured destination and the original relative path.
+2. Look under `current` for the latest mirror. For an older version, locate
+   the file under `history`. Each timestamp is in UTC. A folder contains
+   only files displaced by that run.
+3. Copy the chosen version into a new recovery directory. For example,
+   for the notes pair above, substitute an actual timestamp from the listing.
+
+```bash
+pair=/srv/backup/mirrors/notes
+find "$pair/history" -type f -name 'plan.txt'
+recovery=$(mktemp -d "$HOME/recovery.XXXXXX")
+cp -p -- "$pair/history/20261229T100000.000000Z/plan.txt" "$recovery/plan.txt"
+printf 'Inspect %s\n' "$recovery/plan.txt"
+```
+
+4. Inspect the recovered copy. Transfer it back to Windows through an
+   authorized file transfer or share, initially under a different name.
+   Restore the desired Windows source version before resuming sync. Editing
+   only the Linux mirror can cause the next sync to undo the restoration.
+5. Run a one-time sync when ready and confirm the file appears under
+   `current`. Re-enable scheduling only if desired.
+
+History is pruned after successful syncs once a generation is older than
+30 days. Drive loss can destroy the mirror and history together. This is
+file recovery, not a Windows system image or a backup of Windows permissions.
+
+## Troubleshooting
+
+| Symptom | What to check before retrying |
+| --- | --- |
+| Windows slept or SFTP timed out | Wake the desktop, repeat the unattended listing and rerun the interrupted command. Completed files are normally reused. An interrupted file may transfer again. |
+| Host key mismatch | Confirm the host and fingerprint independently. Do not disable checking. |
+| Wrong drive or missing mount | Stop jobs. Use `findmnt` to confirm every required mount and UUID. Do not write to the empty mount directory. |
+| Empty source | Confirm the drive, permissions and source path. The guard against an empty listing also blocks intentionally clearing a mirror. |
+| Verification fails | Review differing or extra paths. Preserve unique versions separately. A same-size, same-time mismatch may need targeted replacement before rechecking. |
+| Deletion limit exceeded | Inspect source changes and possible missing folders. Sync permits 5% of current files rounded down, minimum one and maximum 100. Replacements are separate. Investigate before manually reconciling large changes. |
+| CPU, voltage, USB or I/O fault | Stop scheduling, inspect `journalctl -k -n 60` and check cooling, power and cables. On a Pi run `vcgencmd measure_temp` and `vcgencmd get_throttled`. Retry only after resolving the cause. |
+| Control connection failed | Check for another process using local port 15572 and confirm rclone supports remote control. |
+| Busy job or lock | Check active units and wait or use the appropriate stop command. A lock filename can remain after exit. Do not delete lock files to bypass an active job. |
+| Changes to configuration have no effect | Check the Linux checkout's private file, installed link targets and service WorkingDirectory. Restart the job after editing. |
+
+For a failed baseline, resume with `start-backup` and verify again afterward.
+For a failed scheduled job, disable the timer while diagnosing. A still-active
+timer can attempt another run at the next tick. A failure on one pair does
+not reverse earlier changes to other pairs.
+
+## Update or uninstall
+
+Stop both kinds of work before changing the configuration or updating the
+checkout. Save a private copy of `backup.toml` outside the repository first,
+especially when upgrading a release that tracked that file.
+
+```bash
+stop-sync
+stop-backup
+git status --short
+git pull --ff-only
+./scripts/install.sh
+python3 scripts/backup.py list
+./scripts/preview.sh
+```
+
+Resolve local edits before pulling. For an older configuration, use the
+current template and migrate your pairs into it. Rerun the installer after
+changing the mount, writable root or unit templates. Verify new source
+identities before starting sync. Scheduling remains off after installation.
+
+To remove installed commands and services, run `./scripts/uninstall.sh`
+from the original checkout before moving it. The uninstaller retains the
+checkout, private configuration, SSH material, packages and backed-up files.
+
+### Optional software checks
+
+With a valid configuration, run `python3 scripts/test_backup.py` and
+`python3 scripts/test_adaptive.py` from the checkout. The former uses a
+temporary local directory and deliberately produces errors in refusal
+tests. Look for a final `PASS` and exit code zero. The latter simulates
+temperature changes without a real transfer when invoked without arguments.
+Neither command enables the timer.

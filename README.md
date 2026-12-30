@@ -1,5 +1,10 @@
 # Remote Linux Backup
 
+- [User's guide](doc/users-guide.md) walks through setup, first backup,
+  scheduling, troubleshooting and restoring a file.
+- [Design and architecture](doc/architecture.md) traces the services and
+  scripts from command entry to disk, including safeguards and throttling.
+
 A Linux server pulls Windows folders over SFTP. Each configured pair has a
 current mirror and 30 days of history on the same drive. A second independent
 copy is still needed for drive failure.

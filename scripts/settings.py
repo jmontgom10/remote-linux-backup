@@ -1,6 +1,10 @@
 from pathlib import Path
 import tomllib
 
+# --- 1. Locate this installation ---
+# Every process imports this module independently. Find the checkout from the
+# module's real location so commands invoked through a symlink read the same
+# private file as the services. Accept a UTF-8 byte order mark from Windows.
 BASE = Path(__file__).resolve().parents[1]
 CONFIG = BASE / 'backup.toml'
 if not CONFIG.is_file():
@@ -8,6 +12,11 @@ if not CONFIG.is_file():
 DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
 if set(DATA) != {'remote','storage','monitor','pair'}:
     raise SystemExit('Expected [remote], [storage], [monitor] and [[pair]]')
+
+# --- 2. Map configuration sections to consumers ---
+# The backup engine checks the primary filesystem before writing. The guard
+# watches that filesystem plus all optional devices, even when a pair does not
+# target those additional disks.
 REMOTE = DATA['remote']
 STORAGE = DATA['storage']
 MOUNT = Path(STORAGE['mount'])
@@ -15,9 +24,17 @@ UUID = STORAGE['uuid']
 ROOT = Path(STORAGE['root'])
 PI = DATA['monitor']['raspberry_pi']
 DEVICES = [STORAGE, *DATA['monitor'].get('extra',[])]
+
+# --- 3. Reject unsafe roots and ambiguous flags ---
+# Require a real TOML boolean and keep writes inside a dedicated directory below
+# the mount. Resolving the root also detects paths redirected by existing
+# symlinks.
 if type(PI) is not bool or not UUID or not REMOTE['user'] or not REMOTE['host']:
     raise SystemExit('Invalid monitor, storage or remote configuration')
 if not (MOUNT.is_absolute() and ROOT.resolve()==ROOT and ROOT!=MOUNT and ROOT.is_relative_to(MOUNT)):
     raise SystemExit('Use a dedicated absolute storage root below the mount')
+
+# Expand the account's home before passing paths to rclone. No shell is involved
+# in the subprocess call, so a literal tilde would otherwise be unreliable.
 for name in ('key','known_hosts'):
     REMOTE[name] = str(Path(REMOTE[name]).expanduser().resolve())

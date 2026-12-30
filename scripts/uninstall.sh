@@ -1,13 +1,28 @@
 #!/bin/bash
 set -euo pipefail
+
+# --- 1. Confirm this checkout owns the services ---
+# The unit names are shared across installations on a host. Compare the exact
+# WorkingDirectory of all three jobs before stopping anything. A moved checkout
+# may require manual reconciliation.
 base=$(cd "$(dirname "$0")/.." && pwd -P)
 dir=/etc/systemd/system
 for name in pi-backup pi-backup-verify pi-backup-baseline; do
     grep -Fxq "WorkingDirectory=$base" "$dir/$name.service" || {
         echo "Installation does not belong to $base"; exit 1; }
 done
+
+# --- 2. Stop the scheduler before the workers ---
+# Disabling the timer prevents a new scheduled start during removal. Stop any
+# existing worker as a separate step because the timer does not own the running
+# service process.
 sudo systemctl disable --now pi-backup.timer
 sudo systemctl stop pi-backup.service pi-backup-verify.service pi-backup-baseline.service
+
+# --- 3. Remove installed entry points only ---
+# Remove links still pointing to this checkout and the known systemd files. The
+# working tree, private TOML, SSH keys, current files and history are outside
+# the removal list.
 for name in start-backup stop-backup start-sync stop-sync; do
     dst=/usr/local/bin/$name
     if [[ $(readlink "$dst") == "$base/scripts/$name" ]]; then sudo unlink "$dst"; fi
