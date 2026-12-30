@@ -200,6 +200,19 @@ files. A subsequent full comparison can therefore fail if the Windows
 source changed during an interruption. Inspect those differences before
 making any removal decision.
 
+### Content checks during sync
+
+Both scheduled sync and `start-sync --once` check SHA-256 for equal-size
+files even if modification times match. This can read the entire mirror
+and source during each run. With PowerShell hashing, only digests need to
+travel for unchanged files. With `track_moves = false`, SFTP-only comparisons
+download candidate contents to compute hashes. Budget for that traffic.
+The safety guard remains active, but hashing is outside adaptive throttling.
+
+If the source inventory changes during copying, the job stops before the
+removal pass. Let the source settle and retry. The final pass can remove
+only previously approved filenames. A late change may need the next run.
+
 ## Reorganize files
 
 After verifying the baseline, rename files or move folders **within the

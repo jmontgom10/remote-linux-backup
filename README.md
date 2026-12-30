@@ -81,7 +81,9 @@ or set BACKUP_SERVER and BACKUP_IDENTITY in your session.
 
 Pairs run sequentially. A fault halts the job without rolling back completed
 pairs. Empty sources, wrong mounts, unverified syncs and overlapping jobs
-are refused. Sync uses size and time for routine comparisons. It stops before
+are refused. Sync compares hashes for equal-size files, including edits
+with preserved timestamps. Each host reads the candidate bytes on every run.
+SFTP-only mode streams those bytes over the network. Sync stops before
 deleting more than 5% of files rounded down, minimum one and maximum 100.
 Replacements are archived but do not count against that limit. Inspect
 unexpected destination-only files before verification. Interrupted files

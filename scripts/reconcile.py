@@ -1,0 +1,96 @@
+"""Content-aware sync with a deletion list fixed before any file transfers."""
+from contextlib import contextmanager
+import errno
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import moves
+from settings import REMOTE
+
+
+@contextmanager
+def file_list(names):
+    # Raw lists treat spaces, leading # and wildcard characters literally.
+    # An empty list must never turn into an unfiltered destructive operation.
+    if not names or any('\n' in name or '\r' in name for name in names):
+        raise RuntimeError('Invalid path list')
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / 'files'
+        path.write_text(''.join(name + '\n' for name in sorted(names)), encoding='utf-8')
+        yield path
+
+
+def inventory(rc, source, expected):
+    # Fetch folders too, so empty directories still present on Windows can
+    # survive cleanup. Abort if even one file changed size, time or path.
+    listing = json.loads(rc('lsjson', '-R', source, capture=True))
+    actual = {item['Path']: (item['Size'], item['ModTime'])
+              for item in listing if not item['IsDir']}
+    if not actual or actual != expected:
+        raise RuntimeError('Source changed or became empty during sync')
+    return {item['Path'] for item in listing if item['IsDir']}
+
+
+def source_hashes(rc, source, names):
+    if not source.startswith('desk:/'):
+        return {n: moves.digest(moves.checked(Path(source), n)) for n in names}
+    if REMOTE.get('track_moves', True):
+        return moves.windows_hashes(source, names)
+
+    # On SFTP-only accounts the server cannot execute PowerShell. A content
+    # comparison then requires streaming candidate bytes to the Linux host.
+    with file_list(names) as paths:
+        output = rc('hashsum', 'sha256', source, '--download',
+                    '--files-from-raw', paths, capture=True)
+    result = {line[66:]: line[:64] for line in output.splitlines()}
+    if result.keys() != set(names):
+        raise RuntimeError('Incomplete SFTP checksum inventory')
+    return result
+
+
+def reconcile(rc, args, expected, removals):
+    _, source, current, *options = args
+    if not expected or removals is None or removals.intersection(expected):
+        raise RuntimeError('Missing or unsafe sync plan')
+    copy_options = options[:options.index('--delete-after')]
+    inventory(rc, source, expected)
+
+    # A byte-for-byte change can be invisible to a size/time comparison.
+    # Check files that already have the right size. New and resized files
+    # will be handled by the ordinary copy below. Hash before replacing so
+    # --backup-dir can preserve the displaced content in the same generation.
+    candidates = []
+    for name, (size, _) in expected.items():
+        local = moves.checked(current, name)
+        if local.is_file() and local.stat().st_size == size:
+            candidates.append(name)
+    if candidates:
+        hashes = source_hashes(rc, source, candidates)
+        changed = [n for n in candidates if hashes[n] != moves.digest(current/n)]
+        if changed:
+            print('Content replacements:', len(changed), flush=True)
+            with file_list(changed) as paths:
+                rc('copy', source, current, *copy_options, '--ignore-times',
+                   '--files-from-raw', paths)
+
+    # Copy never deletes destination-only files. If the source disappears
+    # during transfer, the second inventory prevents any removal pass.
+    rc('copy', source, current, *copy_options)
+    folders = inventory(rc, source, expected)
+    if removals:
+        for name in removals:
+            moves.checked(current, name)
+        with file_list(removals) as paths:
+            rc(*args, '--files-from-raw', paths)
+
+    # A filtered sync cannot reliably prune obsolete parents after moves.
+    # rmdir can only remove empty directories, even if a new file arrives.
+    for path in sorted(current.rglob('*'), reverse=True):
+        if path.is_symlink() or not path.is_dir() or path.relative_to(current).as_posix() in folders:
+            continue
+        try:
+            path.rmdir()
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise

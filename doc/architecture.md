@@ -153,6 +153,20 @@ count. Unmatched renames can still appear as additions and deletions. These chec
 cannot make a changing source into an atomic snapshot. A failure can leave
 partial progress.
 
+### Copy and deletion boundaries
+
+[reconcile.py](../scripts/reconcile.py) checks the source inventory before
+copying and again after a non-deleting copy. It compares SHA-256 for files
+of equal size, forces mismatches through a targeted copy with history and
+leaves unchanged payloads in place. In SFTP-only mode the hash computation
+streams bytes through rclone. With PowerShell available the remote digest
+comes from Windows. This comparison can be disk-intensive on both hosts.
+
+Only pre-approved unmatched paths are passed to the final filtered sync.
+A new disappearance after the last check cannot expand this list. If no
+deletions were planned, there is no deletion pass. A change during the run
+may still need a later sync. Empty obsolete directories are removed locally.
+
 ### Local reuse before sync
 
 [moves.py](../scripts/moves.py) groups removed and added paths by common
@@ -168,7 +182,7 @@ After the unmatched deletion count passes, Linux renameat2 with
 RENAME_NOREPLACE moves each file within current. The worker restores the
 source modification time for rclone's comparison. A folder operation is a
 series of atomic file renames, not a transaction. A retry inventories the
-resulting tree. rclone handles new and edited data and directory cleanup.
+resulting tree. The reconciliation phase handles new and edited data and directory cleanup.
 
 ## Two independent monitoring loops
 

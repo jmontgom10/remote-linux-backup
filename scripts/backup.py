@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE
 import moves
+from reconcile import reconcile
 
 # --- 1. Build the plan before changing any mirror ---
 # Keep the TOML order so a failure tells the operator which pairs were reached.
@@ -58,8 +59,11 @@ def identity(src):
 
 def ready(root,src):
     marker = root/'.verified'
+    current = root/'current'
+    require(root.resolve() == root and not current.is_symlink()
+            and not (root/'history').is_symlink(), 'Unsafe destination')
     require(marker.is_file() and not marker.is_symlink() and marker.read_text()==identity(src)
-            and (root/'current').is_dir(),f'Verify {root} first')
+            and current.is_dir(),f'Verify {root} first')
 
 def require(ok, message):
     if not ok:
@@ -77,7 +81,15 @@ def drive(mount=MOUNT, expected=UUID):
 # Only live Pi copies and mirrors need the feedback loop. Import it here so
 # inventories, dry runs and local tests use a plain subprocess. Capture stdout
 # only for JSON inventories and let stderr reach the service journal.
-def rc(*args, capture=False):
+def rc(*args, capture=False, inventory=None, removals=None):
+    # A mirror is a compound operation. Never let a fresh, unrestricted
+    # source listing decide which existing files may be removed.
+    if args[0] == 'sync':
+        return reconcile(rclone, args, inventory, removals)
+    return rclone(*args, capture=capture)
+
+
+def rclone(*args, capture=False):
     if PI and args[0] in ('copy','sync') and str(args[1]).startswith('desk:/') and '--dry-run' not in args:
         from adaptive import transfer
         return transfer(['rclone','--config','/dev/null','--retries','1',
@@ -157,7 +169,9 @@ def run(root, src, mode):
             print(len(planned),'matched moves,',remaining,'unmatched deletions',flush=True)
             require(remaining <= limit, 'Deletion limit exceeded')
             moves.apply(current, planned)
-            rc('sync',src,current,*options,'--delete-after','--max-delete',str(limit))
+            approved = missing - {old for old, *_ in planned}
+            rc('sync',src,current,*options,'--delete-after','--max-delete',str(limit),
+               inventory=incoming, removals=approved)
             expire(history)
         else:
             if mode == 'copy':

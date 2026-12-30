@@ -1,6 +1,12 @@
 #!/bin/bash
 set -eu
 
+# Validate the whole invocation before checking services or queuing any work.
+if (( $# > 1 )) || { (( $# == 1 )) && [[ $1 != --verify ]]; }; then
+    echo 'Usage: start-backup [--verify]' >&2
+    exit 2
+fi
+
 # --- 1. Resolve the command link ---
 # The operator can invoke this from any directory. Follow the installed link
 # back to the checkout so the preflight and systemd service read the same
