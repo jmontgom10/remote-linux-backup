@@ -1,5 +1,7 @@
 """Exercise both the temperature policy and the running rclone control loop."""
 import hashlib
+import os
+import telemetry
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -46,9 +48,25 @@ class AdaptiveTests(TestCase):
                 stream.write(b'last block')
             with src.open('rb') as stream:
                 expected = hashlib.file_digest(stream, 'sha256').digest()
-            with patch('adaptive.sensors', return_value=(55, 'throttled=0x0')):
+            # Observe actual rclone progress through the private status pipe
+            # while the same test exercises the ten-second thermal feedback.
+            samples = []
+            save = telemetry.save
+            def observe(path,data):
+                if data.get('active'):
+                    samples.append(dict(data))
+                save(path,data)
+            with patch('adaptive.sensors', return_value=(55, 'throttled=0x0')), \
+                    patch.dict(os.environ, STATE_DIRECTORY=folder), \
+                    patch.object(telemetry,'LIVE',Path(folder)/'live'), \
+                    patch.object(telemetry,'STATE',Path(folder)/'state'), \
+                    patch.object(telemetry,'save',side_effect=observe), \
+                    telemetry.operation(Path(folder),'sample','copy'):
                 transfer(['rclone','copyto','--config','/dev/null','--transfers','1',
                           '--checkers','2','--multi-thread-streams','0','--retries','1',
-                          str(src),str(dest)], simulate=True)
+                          '--stats-log-level','NOTICE',str(src),str(dest)], simulate=True)
+            self.assertTrue(any(0 < s['bytes'] < s['totalBytes'] for s in samples))
+            self.assertTrue(any(s.get('limit')==2*MIB for s in samples))
+            self.assertTrue(any(s['active'][0].get('name') for s in samples))
             with dest.open('rb') as stream:
                 self.assertEqual(hashlib.file_digest(stream,'sha256').digest(), expected)

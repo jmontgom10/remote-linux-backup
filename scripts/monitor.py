@@ -243,6 +243,7 @@ class Monitor:
         def metrics():
             stats,self.previous = health(self.previous)
             return stats
+        timers,jobs = self.get('services',10,services)
         hardware = self.get('health',2,metrics)
         disks = self.get('disks',30,devices)
         for d in disks:
@@ -250,7 +251,6 @@ class Monitor:
                 disk = d['disk']
                 d['read'],d['write'] = hardware['rates'].get(d['name'],(None,None))
                 d['smart'],d['temperature'] = self.get('smart'+disk,600,lambda:smart(disk))
-        timers,jobs = self.get('services',10,services)
         data = telemetry.read(telemetry.STATE)
         live = telemetry.read(telemetry.LIVE)
         if live and not Path('/proc',str(live.get('pid'))).exists():
@@ -261,7 +261,7 @@ class Monitor:
                 if job['state'] in ('active','activating'):
                     live = dict(mode=job['mode'],phase=name)
                     break
-        snapshot = dict(host=socket.gethostname(),now=time.time(),health=hardware,
+        snapshot = dict(host=socket.gethostname(),now=time.time(),health={k:v for k,v in hardware.items() if k!='rates'},
                         devices=disks,timers=timers,jobs=jobs,pairs=pairs,live=live,
                         events=data.get('events',[]))
         snapshot['alerts'] = list(warnings(snapshot))

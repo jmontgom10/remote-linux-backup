@@ -115,7 +115,7 @@ def overview(s,w,h):
     ordered = sorted(s['pairs'],key=lambda p:(not p['enabled'],p['root']!=s['live'].get('root')))
     for p in ordered[:pair_count]:
         files = f"{p['files']:,}" if 'files' in p else '--'
-        verified = 'Yes' if p['verified'] else ('Pending' if p['enabled'] else '--')
+        verified = 'Yes' if p['verified'] else ('No' if p['enabled'] else '--')
         lines.append(f" {clip(p['source'],23):23} {size(p.get('size')):>6}     {size(p.get('history')):>6}  {files:>9}    {verified:9}  {p['state']}")
     lines += ['']*(2-pair_count)
     lines += [section('CURRENT OPERATION',w),*operation(s)]
@@ -157,7 +157,7 @@ def details(s,page,w):
             field('Destination',p['root'])
             field('Mirror',size(p.get('size'))+'   Files '+str(p.get('files','--'))+'   History '+size(p.get('history')))
             field('Measured',date(p.get('measured')))
-            field('Verified',p['verified'])
+            field('Verified',p['verified'] if p['enabled'] else 'Disabled')
             for mode in MODES:
                 if mode!='initialize':
                     field(mode,date(p['success'].get(mode)))
@@ -168,6 +168,9 @@ def details(s,page,w):
         rows.extend(operation(s))
         field('Destination',s['live'].get('root','--'))
         field('Updated',date(s['live'].get('updated')))
+        if 'totalBytes' in s['live'] and s['live']['totalBytes']:
+            field('Remaining',size(max(0,s['live']['totalBytes']-(s['live'].get('bytes') or 0))))
+        field('Errors',s['live'].get('errors','--'))
         for f in s['live'].get('active',[]):
             field('File',f.get('name','--'))
             field('Progress',bar(f.get('bytes'),f.get('size')))
@@ -248,7 +251,8 @@ def interactive(screen,monitor,args):
             attr = curses.color_pair(style) if colors else 0
             if style==5:
                 attr |= curses.A_DIM
-            if i==0 or line.startswith('---'):
+            if i==0 or line.startswith('---') or (page==1 and 7<=i<7+min(len(s['devices']),2+max(0,h-24)//2)
+                                                   and s['devices'][i-7].get('percent',0)>=90):
                 attr |= curses.A_BOLD
             try:
                 screen.addstr(i,0,line,attr)
