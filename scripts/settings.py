@@ -9,7 +9,12 @@ BASE = Path(__file__).resolve().parents[1]
 CONFIG = BASE / 'backup.toml'
 if not CONFIG.is_file():
     raise SystemExit('Copy backup.example.toml to backup.toml and configure this host first.')
-DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
+# Report the private file and the parser's location at every entry point.
+# Guessing which duplicate section wins could change the backup policy.
+try:
+    DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
+except tomllib.TOMLDecodeError as error:
+    raise SystemExit(f'Invalid TOML in {CONFIG}: {error}') from None
 if set(DATA) - {'schedule','integrity'} != {'remote','storage','monitor','pair'}:
     raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule] and [integrity], and [[pair]]')
 

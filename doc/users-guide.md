@@ -220,6 +220,9 @@ read-only audit. On upgrade, stop the old jobs before pulling and run
 `./scripts/install.sh` once to install both timers. Installation leaves
 both disabled. Edit the Linux checkout's private `backup.toml` while stopped.
 Update an existing section rather than adding it twice.
+Run `./scripts/start-sync --schedule` before installation to check the private
+file and preview both schedules without starting jobs. The test suite uses
+a temporary configuration and cannot detect mistakes in your copy.
 
 ```toml
 [schedule]

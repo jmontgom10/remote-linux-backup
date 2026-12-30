@@ -17,6 +17,24 @@ POLICY = {'mode':'periodic', 'full_check_calendar':WEEKLY}
 
 
 class Timers(TestCase):
+    def test_duplicate_integrity_stops_settings_import(self):
+        # Exercise the installer's import in a separate checkout. Never edit
+        # the operator's private configuration to simulate a parsing error.
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            scripts = root/'scripts'
+            scripts.mkdir()
+            (scripts/'settings.py').write_bytes((BASE/'scripts/settings.py').read_bytes())
+            config = root/'backup.toml'
+            config.write_text('[integrity]\n[integrity]\n')
+            result = subprocess.run([sys.executable, '-c', 'import settings'],
+                                    cwd=scripts, text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f'Invalid TOML in {config}', result.stderr)
+            self.assertIn('integrity', result.stderr)
+            self.assertIn('line 2', result.stderr)
+            self.assertNotIn('Traceback', result.stderr)
+
     def test_legacy_integrity(self):
         self.assertIsNone(integrity_calendar({}))
         self.assertIsNone(integrity_calendar({'integrity':{'mode':'every_sync'}}))
