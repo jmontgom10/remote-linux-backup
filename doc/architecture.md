@@ -13,7 +13,7 @@ The installed `backup-status` entry point runs `dashboard.py`. Its renderer
 accepts the same snapshot exported as JSON. `monitor.py` samples Linux
 counters, device UUIDs, Pi sensors and systemd independently of the workers.
 CPU and RAM refresh every two seconds, units every ten, mounts every thirty
-and optional SMART data every ten minutes. No viewer opens a remote session
+and the optional SMART cache every ten seconds. No viewer opens a remote session
 or polls the authenticated rclone control endpoint.
 
 The installer runs `status_index.py` with read-only mirror access to count
@@ -26,6 +26,25 @@ control interval is unchanged. Mirror inventories supply logical sizes and
 archive sizes refresh after generation changes. No credentials are recorded.
 Status files include paths and are retained on uninstall. Jobs can continue
 if writing the status snapshot fails.
+
+### SMART collection boundary
+
+`backup-smart.timer` runs a separate oneshot every ten minutes. Installation
+exports only mountpoints and filesystem UUIDs to a root-owned allowlist.
+The isolated Python interpreter runs a root-owned copy of `smart_collector.py`
+under `/usr/local/lib/linux-backup-smart`. It never imports the checkout.
+The unit confines filesystem writes to its state directory and private temp
+space. No sudoers or raw disk group changes are required.
+
+At each poll, lsblk resolves direct partitions to whole disks. The nearest
+USB ID selects SAT for the Toshiba 0480:a301 and sntasmedia for Samsung
+04e8:4001 or 04e8:61fb. Other supported disks use smartctl detection.
+The fixed command requests JSON health and attributes with standby protection.
+Nonzero health bits remain meaningful. The cache tracks counters across
+successful samples of the same drive using a UUID, model and serial digest.
+Atomic replacement publishes `/var/lib/linux-backup-smart/readings.json`
+to the installing account's primary group. Standby and error polls keep
+the previous sample dated. Stale data cannot report a current pass.
 
 ## Follow a job across files
 

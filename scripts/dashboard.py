@@ -104,11 +104,17 @@ def overview(s,w,h):
         more = len(items)-count
         return section(text+(f'  +{more} on [{key}]' if more else ''),w)
     lines += [heading('STORAGE DEVICES',s['devices'],disk_count,2),
-              ' Device  Model                Size    Used    Free   Use%  Mountpoint']
+              ' Device  Model                Size  Free   Use% Temp  SMART  Mountpoint']
     for d in s['devices'][:disk_count]:
         pct = f"{d['percent']:.0f}%" if 'percent' in d else '--'
         model = d.get('model') or '--'
-        lines.append(f" {d.get('name','--'):<7.7} {clip(model,19):19} {size(d.get('total')):>5}   {size(d.get('used')):>5}   {size(d.get('free')):>5}  {pct:>4}  {d['mount']}")
+        temp = f"{d['temperature']}C" if d.get('temperature') is not None else '--'
+        health = {True:'PASS',False:'FAIL',None:'N/A'}[d.get('smart')]
+        if d.get('smart_state') in ('STALE','ERROR','SLEEP'):
+            health = d['smart_state']
+        if d.get('smart_state')=='PARTIAL' and health!='FAIL':
+            health = 'WARN'
+        lines.append(f" {d.get('name','--'):<7.7} {clip(model,19):19} {size(d.get('total')):>5} {size(d.get('free')):>5} {pct:>5} {temp:>4}  {health:5}  {d['mount']}")
     lines += ['']*(2-disk_count)
     lines += [heading('BACKUP DATASETS',s['pairs'],pair_count,3),
               ' Source                  Mirror    History      Files    Verified   Status']
@@ -143,8 +149,19 @@ def details(s,page,w):
             for key in ('name','mount','fs','bus','uuid','expected'):
                 field(key,d.get(key) or '--')
             field('Size / used',size(d.get('total'))+' / '+size(d.get('used'))+'   Free '+size(d.get('free')))
-            field('SMART',{True:'Passed',False:'FAILED',None:'N/A'}[d.get('smart')])
-            field('Temperature',str(d['temperature'])+' C' if d.get('temperature') is not None else 'N/A')
+            detail = d.get('smart_details',{})
+            field('SMART poll',d.get('smart_state','N/A')+'  '+date(d.get('smart_checked')))
+            field('USB / driver',(d.get('bridge') or '--')+' / '+(d.get('driver') or '--'))
+            if detail:
+                field('Last sample',date(detail.get('measured')))
+                field('Last health',{True:'Passed',False:'FAILED',None:'N/A'}[detail.get('passed')])
+                field('Last temp',str(detail['temperature'])+' C' if detail.get('temperature') is not None else 'N/A')
+                for key,count in detail.get('values',{}).items():
+                    change = detail.get('increases',{}).get(key)
+                    delta = f'  (+{change} since prior sample)' if change else ''
+                    field('SMART metric',f"{key.replace('_',' ')}: {count}{delta}")
+                if detail.get('flags'):
+                    field('Status flags',hex(detail['flags']))
             field('Read / write',size(d.get('read'))+'/s / '+size(d.get('write'))+'/s')
         h = s['health']
         field('CPU MHz',h['mhz'] or 'N/A')
@@ -249,6 +266,11 @@ def interactive(screen,monitor,args):
             if page==1 and 7<=i<7+min(len(s['devices']),2+max(0,h-24)//2):
                 level = s['devices'][i-7].get('level',0)
                 style = 1 if level==3 else 3 if level else style
+                drive = s['devices'][i-7]
+                if drive.get('smart') is False:
+                    style = 1
+                elif (drive.get('temperature') or 0)>=drive.get('warning_c',101) or drive.get('smart_state') in ('STALE','PARTIAL'):
+                    style = 3
             attr = curses.color_pair(style) if colors else 0
             if style==5:
                 attr |= curses.A_DIM

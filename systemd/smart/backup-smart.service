@@ -1,0 +1,26 @@
+[Unit]
+Description=Read SMART health for configured backup volumes
+After=local-fs.target
+# linux-backup-smart owner @BASE@
+
+[Service]
+Type=oneshot
+Group=@GID@
+ExecStart=/usr/bin/python3 -I -S /usr/local/lib/linux-backup-smart/collector.py
+StateDirectory=linux-backup-smart
+StateDirectoryMode=0750
+UMask=0027
+TimeoutStartSec=2min
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_RAWIO
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+DevicePolicy=closed
+DeviceAllow=block-sd r
+DeviceAllow=block-nvme r

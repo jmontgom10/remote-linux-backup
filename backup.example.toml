@@ -19,6 +19,8 @@ maximum = 100
 # Optional display-only thresholds for warning, urgent and critical usage.
 [dashboard]
 storage_percent = [80, 90, 95]
+hdd_warning_c = 50
+ssd_warning_c = 65
 
 [remote]
 # Set false for accounts restricted to SFTP without Windows PowerShell.

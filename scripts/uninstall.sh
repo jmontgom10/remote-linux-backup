@@ -13,6 +13,10 @@ for name in backup backup-verify backup-baseline backup-audit; do
 done
 
 # --- 2. Stop the scheduler before the workers ---
+if [[ -f /etc/systemd/system/backup-smart.timer ]] &&
+   grep -Fxq "# linux-backup-smart owner $base" /etc/systemd/system/backup-smart.timer; then
+    bash "$base/scripts/install-smart.sh" --remove
+fi
 # Disabling the timer prevents a new scheduled start during removal. Stop any
 # existing worker as a separate step because the timer does not own the running
 # service process.

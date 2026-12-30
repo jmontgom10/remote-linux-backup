@@ -23,7 +23,7 @@ def storage_thresholds(data):
     # Interpret display policy only in the viewer. A typo here should
     # never prevent a scheduled backup from protecting the user's files.
     policy = data.get('dashboard',{})
-    if isinstance(policy,dict) and not set(policy)-{'storage_percent'}:
+    if isinstance(policy,dict) and not set(policy)-{'storage_percent','hdd_warning_c','ssd_warning_c'}:
         values = policy.get('storage_percent',[80,90,95])
         if (isinstance(values,list) and len(values)==3 and all(type(x) is int for x in values)
                 and 0 < values[0] < values[1] < values[2] <= 100):
@@ -119,16 +119,51 @@ def devices():
     return result
 
 
-def smart(disk):
-    # Optional only. Never request privilege or spin up a standby disk.
-    if disk and shutil.which('smartctl'):
-        text = command('smartctl','-j','-n','standby','-H','-A','/dev/'+disk)
-        try:
-            report = json.loads(text)
-            return report.get('smart_status',{}).get('passed'),report.get('temperature',{}).get('current')
-        except ValueError:
-            pass
-    return None,None
+SMART_CACHE = Path('/var/lib/linux-backup-smart/readings.json')
+
+
+def smart(row,cache,now):
+    # A remounted path must never inherit a previous disk's health. Only
+    # expose fresh data in the live fields. Keep older samples for page 2.
+    row.update(smart=None,temperature=None,smart_state='N/A',smart_details={})
+    entry = cache.get(row['mount'],{})
+    if (not entry or row['state']!='OK' or entry.get('uuid')!=row['uuid']
+            or entry.get('disk')!=row['disk']):
+        return
+    last = entry.get('last',{})
+    state = entry.get('state','N/A')
+    if not 0 <= now-entry.get('checked',0) <= 660:
+        state = 'STALE'
+    row.update(smart_state=state,smart_details=last,smart_checked=entry.get('checked'),
+               bridge=entry.get('bridge'),driver=entry.get('driver'))
+    if state in ('OK','PARTIAL') and 0 <= now-last.get('measured',0) <= 660:
+        row.update(smart=last.get('passed'),temperature=last.get('temperature'))
+        config = DATA.get('dashboard',{})
+        row['warning_c'] = (config.get('hdd_warning_c',50) if entry.get('rotating')
+                            else config.get('ssd_warning_c',65))
+
+
+def smart_alerts(d):
+    name = d.get('name',d['mount'])
+    if d.get('smart') is False:
+        yield f'FAILED SMART health: {name}'
+    if d.get('smart_state') in ('ERROR','STALE','PARTIAL'):
+        yield f"SMART {d['smart_state']} on {name}. See [2] Storage."
+    if d.get('temperature') is not None and d['temperature'] >= d['warning_c']:
+        yield f"High drive temperature: {name} {d['temperature']} C (warning at {d['warning_c']} C)"
+    if d.get('smart_state') not in ('OK','PARTIAL'):
+        return
+    detail = d['smart_details']
+    values = detail.get('values',{})
+    if values.get('critical_warning') or detail.get('flags'):
+        yield f'SMART health warning on {name}. See [2] Storage.'
+    if values.get('spare_percent',101) <= values.get('spare_threshold',-1) or values.get('wear_percent',0)>=100:
+        yield f'SSD spare capacity or endurance warning on {name}'
+    for key in ('pending','uncorrectable','media_errors'):
+        if values.get(key):
+            yield f"{name} {key.replace('_',' ')}: {values[key]}"
+    for key,delta in detail.get('increases',{}).items():
+        yield f"{name} {key.replace('_',' ')} increased by {delta}"
 
 
 def counters():
@@ -216,13 +251,13 @@ def datasets(data, live, mounted):
 def warnings(snapshot):
     h = snapshot['health']
     for d in snapshot['devices']:
+        yield from smart_alerts(d)
+    for d in snapshot['devices']:
         if d['state'] != 'OK':
             yield d['state']+' '+d['mount']
         elif d['level']:
             severity = ('','WARNING','URGENT','CRITICAL')[d['level']]
             yield f"{severity} {d['mount']} {d['percent']}% full"
-        if d.get('smart') is False:
-            yield 'SMART failure '+d['mount']
     if h['flags'] and h['flags'] & 15:
         yield 'Active Pi power or throttling fault'
     if (h['temperature'] or 0) >= 75:
@@ -247,6 +282,10 @@ class Monitor:
     # opens an SSH connection, starts a unit or walks a mirror directory.
     def __init__(self):
         storage_thresholds(DATA)
+        for key in ('hdd_warning_c','ssd_warning_c'):
+            limit = DATA.get('dashboard',{}).get(key,50)
+            if type(limit) is not int or not 1<=limit<=100:
+                raise SystemExit(f'Use an integer between 1 and 100 for dashboard.{key}')
         self.cache = {}
         self.previous = counters()
 
@@ -264,12 +303,12 @@ class Monitor:
             return stats
         timers,jobs = self.get('services',10,services)
         hardware = self.get('health',2,metrics)
-        disks = self.get('disks',30,devices)
+        disks = [dict(d) for d in self.get('disks',30,devices)]
+        cache = self.get('smart',10,lambda:telemetry.read(SMART_CACHE))
         for d in disks:
+            smart(d,cache,time.time())
             if d['state']=='OK':
-                disk = d['disk']
                 d['read'],d['write'] = hardware['rates'].get(d['name'],(None,None))
-                d['smart'],d['temperature'] = self.get('smart'+disk,600,lambda:smart(disk))
         data = telemetry.read(telemetry.STATE)
         live = telemetry.read(telemetry.LIVE)
         if live and not Path('/proc',str(live.get('pid'))).exists():

@@ -132,4 +132,7 @@ sudo systemd-run --quiet --wait --pipe --collect --unit=backup-status-index \
     -p ProtectHome=read-only -p ProtectSystem=strict -p NoNewPrivileges=yes \
     /usr/bin/python3 "$base/scripts/status_index.py" ||
     echo 'Initial dashboard sizes unavailable. Workers will refresh them.' >&2
-echo 'Installed. Scheduling disabled.'
+if [[ -x /usr/sbin/smartctl ]]; then
+    bash scripts/install-smart.sh
+fi
+echo 'Installed. Backup scheduling disabled.'

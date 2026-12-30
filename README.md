@@ -72,6 +72,11 @@ and the optional manual copy workflow.
 | start-sync | Initialize pending pairs and enable the configured persistent timers |
 | stop-sync | Disable both timers and stop automatic initialization, sync and audit workers |
 
+With smartmontools installed, [SMART monitoring](doc/users-guide.md#smart-drive-monitoring)
+reads enrolled drives every ten minutes. For an existing checkout run
+`bash scripts/install-smart.sh` to enable only the health collector.
+View temperatures and health with `backup-status` and press **2** for details.
+
 The optional [schedule section](doc/users-guide.md#choose-a-sync-schedule)
 in `backup.toml` sets one calendar for all enabled pairs. Without it, sync
 defaults to every half hour. Stop sync before editing, preview the new

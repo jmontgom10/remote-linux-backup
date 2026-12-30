@@ -465,8 +465,7 @@ The overview prioritizes active datasets. The first alert replaces the
 top divider. Use Events for the rest. Sizes use powers of 1024 (K, M, G
 and T). Free space excludes filesystem reservations. USB status reflects
 the presence and UUID of configured mounts. Power distinguishes active
-undervoltage from past events. SMART readings require supported hardware,
-smartctl and existing read permissions. Unknown values show as -- or N/A.
+undervoltage from past events. Unknown values show as -- or N/A.
 
 To change the warning, urgent and critical disk usage thresholds, supply
 three increasing integer percentages in the optional display section of
@@ -476,7 +475,50 @@ viewer to reload them. Warnings do not stop or throttle a transfer.
 ```toml
 [dashboard]
 storage_percent = [80, 90, 95]
+hdd_warning_c = 50
+ssd_warning_c = 65
 ```
+
+## SMART drive monitoring
+
+Install `smartmontools` on the Linux host. The standard installer detects
+`/usr/sbin/smartctl`. To add or update just the collector, run the following
+from the checkout as the installing account. This leaves backup timers alone.
+
+```bash
+bash scripts/install-smart.sh
+systemctl list-timers backup-smart.timer
+backup-status
+```
+
+The collector samples immediately and then every ten minutes. Its timer is
+independent of synchronization and the distribution's smartd daemon. Re-run
+the SMART installer after changing configured mounts or UUIDs. The dashboard
+itself needs no sudo. Refreshing the screen rereads cached results and never
+forces a disk query. Use `sudo systemctl start backup-smart.service` for a
+manual poll. This still requests standby protection. No self-tests run.
+
+The overview shows the drive's reported health and temperature. Press **2**
+and scroll for last poll, last actual sample, driver, counters, wear, spare
+capacity and increases since the previous successful reading. **5** lists
+all alerts. PASS is the drive's health flag. Temperature and counter warnings
+can still apply. A count such as unsafe shutdowns is historical. A positive
+change flags a new observation without attributing a cause.
+
+| Display | Meaning |
+| --- | --- |
+| PASS / FAIL | Current SMART health result |
+| SLEEP | Standby detected. The previous dated sample remains on page 2. |
+| STALE | Last poll older than 11 minutes or the system clock moved backward |
+| WARN / ERROR | Partial response or unsuccessful query. Check the service journal. |
+| N/A | No enrolled reading, unsupported device or inaccessible cache |
+
+The optional `[dashboard]` temperature settings above are display warnings
+in degrees Celsius (1–100). They default to 50 for rotational drives and
+65 for solid-state drives. They do not change backup safety cutoffs.
+For troubleshooting run `journalctl -u backup-smart.service -n 30`.
+Use `bash scripts/install-smart.sh --remove` to remove the collector and
+timer. Uninstall retains the cache, which ages out of the live display.
 
 Verified means the source identity matches a previous baseline check.
 HEALTHY also requires a recorded good comparison without a known unresolved

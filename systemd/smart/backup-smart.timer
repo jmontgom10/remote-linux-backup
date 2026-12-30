@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll backup device health every ten minutes
+# linux-backup-smart owner @BASE@
+
+[Timer]
+OnActiveSec=10min
+OnUnitActiveSec=10min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
