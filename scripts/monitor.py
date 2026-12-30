@@ -19,6 +19,22 @@ LABEL = dict(copy='COPYING', verify='VERIFYING', audit='AUDITING', sync='SYNCING
              initialize='INITIALIZING')
 
 
+def storage_thresholds(data):
+    # Interpret display policy only in the viewer. A typo here should
+    # never prevent a scheduled backup from protecting the user's files.
+    policy = data.get('dashboard',{})
+    if isinstance(policy,dict) and not set(policy)-{'storage_percent'}:
+        values = policy.get('storage_percent',[80,90,95])
+        if (isinstance(values,list) and len(values)==3 and all(type(x) is int for x in values)
+                and 0 < values[0] < values[1] < values[2] <= 100):
+            return values
+    raise SystemExit('Use [dashboard] storage_percent = [80, 90, 95] with three increasing percentages')
+
+
+def storage_level(percent):
+    return sum(percent>=limit for limit in storage_thresholds(DATA))
+
+
 def command(*args):
     try:
         return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL,
@@ -96,6 +112,7 @@ def devices():
                 try:
                     total,used,free = shutil.disk_usage(mount)
                     row.update(total=total,used=used,free=free,percent=round(100*used/max(1,used+free),1),state='OK')
+                    row['level'] = storage_level(row['percent'])
                 except OSError:
                     row['state'] = 'UNAVAILABLE'
         result.append(row)
@@ -201,8 +218,9 @@ def warnings(snapshot):
     for d in snapshot['devices']:
         if d['state'] != 'OK':
             yield d['state']+' '+d['mount']
-        elif d['percent'] >= 80:
-            yield f"{d['mount']} {d['percent']}% full"
+        elif d['level']:
+            severity = ('','WARNING','URGENT','CRITICAL')[d['level']]
+            yield f"{severity} {d['mount']} {d['percent']}% full"
         if d.get('smart') is False:
             yield 'SMART failure '+d['mount']
     if h['flags'] and h['flags'] & 15:
@@ -228,6 +246,7 @@ class Monitor:
     # Refresh expensive sources on their own clocks. The display loop never
     # opens an SSH connection, starts a unit or walks a mirror directory.
     def __init__(self):
+        storage_thresholds(DATA)
         self.cache = {}
         self.previous = counters()
 

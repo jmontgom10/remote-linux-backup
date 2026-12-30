@@ -468,6 +468,16 @@ the presence and UUID of configured mounts. Power distinguishes active
 undervoltage from past events. SMART readings require supported hardware,
 smartctl and existing read permissions. Unknown values show as -- or N/A.
 
+To change the warning, urgent and critical disk usage thresholds, supply
+three increasing integer percentages in the optional display section of
+`backup.toml`. These defaults apply to all monitored devices. Restart the
+viewer to reload them. Warnings do not stop or throttle a transfer.
+
+```toml
+[dashboard]
+storage_percent = [80, 90, 95]
+```
+
 Verified means the source identity matches a previous baseline check.
 HEALTHY also requires a recorded good comparison without a known unresolved
 failure. Neither proves files have stayed unchanged since the check. Last

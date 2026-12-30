@@ -72,6 +72,15 @@ class Dashboard(TestCase):
             view.sample(force=True)
             self.assertEqual(collect.call_count,2)
 
+    def test_storage_warning_boundaries(self):
+        self.assertEqual(monitor.storage_thresholds({}),[80,90,95])
+        with patch.object(monitor,'DATA',{'dashboard':{'storage_percent':[65,75,92]}}):
+            self.assertEqual([monitor.storage_level(n) for n in (64,65,74,75,91,92,100)],
+                             [0,1,1,2,2,3,3])
+        for values in ([80,80,90],[0,1,2],[1,2,101],[True,50,80],[1,2],False):
+            with self.assertRaises(SystemExit):
+                monitor.storage_thresholds({'dashboard':{'storage_percent':values}})
+
     def test_timer_and_failed_worker(self):
         raw = ('Id=backup.timer\nActiveState=active\nUnitFileState=enabled\n'
                'TimersCalendar={ OnCalendar=hourly ; next_elapse=... }\nNextElapseUSecRealtime=@1234\n\n'

@@ -211,7 +211,7 @@ def render(s,page=1,scroll=0,width=80,height=24):
 
 
 def color(line):
-    if any(key in line for key in ('FAILED','MISSING','ERROR','MISMATCH','OFFLINE','WRONG UUID')):
+    if any(key in line for key in ('FAILED','MISSING','ERROR','MISMATCH','OFFLINE','WRONG UUID','CRITICAL')):
         return 1
     if line.startswith(' ! ') or any(key in line for key in ('BLOCKED','PENDING','INCOMPLETE','REDUCE','COOLDOWN')):
         return 3
@@ -245,14 +245,14 @@ def interactive(screen,monitor,args):
             if page==1 and i==3 and s['health']['temperature'] is not None:
                 temp = s['health']['temperature']
                 style = 1 if temp>=75 else 3 if temp>=67 else 2
+            level = 0
             if page==1 and 7<=i<7+min(len(s['devices']),2+max(0,h-24)//2):
-                percent = s['devices'][i-7].get('percent',0)
-                style = 1 if percent>=95 else 3 if percent>=80 else style
+                level = s['devices'][i-7].get('level',0)
+                style = 1 if level==3 else 3 if level else style
             attr = curses.color_pair(style) if colors else 0
             if style==5:
                 attr |= curses.A_DIM
-            if i==0 or line.startswith('---') or (page==1 and 7<=i<7+min(len(s['devices']),2+max(0,h-24)//2)
-                                                   and s['devices'][i-7].get('percent',0)>=90):
+            if i==0 or line.startswith('---') or level>=2:
                 attr |= curses.A_BOLD
             try:
                 screen.addstr(i,0,line,attr)

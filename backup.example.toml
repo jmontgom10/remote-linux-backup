@@ -16,6 +16,10 @@ percent = 5
 minimum = 1
 maximum = 100
 
+# Optional display-only thresholds for warning, urgent and critical usage.
+[dashboard]
+storage_percent = [80, 90, 95]
+
 [remote]
 # Set false for accounts restricted to SFTP without Windows PowerShell.
 track_moves = true

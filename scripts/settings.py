@@ -15,8 +15,8 @@ try:
     DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
 except tomllib.TOMLDecodeError as error:
     raise SystemExit(f'Invalid TOML in {CONFIG}: {error}') from None
-if set(DATA) - {'schedule','integrity','deletion'} != {'remote','storage','monitor','pair'}:
-    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule], [deletion] and [integrity], and [[pair]]')
+if set(DATA) - {'schedule','integrity','deletion','dashboard'} != {'remote','storage','monitor','pair'}:
+    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule], [dashboard], [deletion] and [integrity], and [[pair]]')
 
 
 def deletion_policy(data):
