@@ -1,0 +1,19 @@
+[Unit]
+Description=Read-only full SHA-256 mirror audit
+Wants=network-online.target
+After=network-online.target backup.service
+RequiresMountsFor=@MOUNT@
+
+[Service]
+Type=oneshot
+User=@USER@
+WorkingDirectory=@BASE@
+SupplementaryGroups=systemd-journal
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=@ROOT@
+TimeoutStartSec=infinity
+ExecStart=/usr/bin/python3 @BASE@/scripts/guard.py audit

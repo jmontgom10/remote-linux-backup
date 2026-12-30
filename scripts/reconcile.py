@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import moves
-from settings import REMOTE
+from settings import REMOTE, CHECK_CALENDAR
 
 
 @contextmanager
@@ -49,6 +49,28 @@ def source_hashes(rc, source, names):
     return result
 
 
+def audit(rc, source, current, expected, existing):
+    # This pass has no copy or delete step. Compare all shared paths even
+    # when a new or missing file already proves the trees differ. A source
+    # change during the scan must not be reported as a clean verification.
+    names = sorted(expected.keys() & existing.keys())
+    hashes = source_hashes(rc, source, names) if names else {}
+    mismatches = [n for n in names
+                  if moves.digest(moves.checked(current, n)) != hashes[n]]
+    inventory(rc, source, expected)
+    differences = [
+        ('source only', sorted(expected.keys() - existing.keys())),
+        ('mirror only', sorted(existing.keys() - expected.keys())),
+        ('SHA-256 mismatch', mismatches),
+    ]
+    for reason, paths in differences:
+        for name in paths[:20]:
+            print(f'{reason}: {name!r}', flush=True)
+    count = sum(len(paths) for _, paths in differences)
+    print(f'SHA-256 audit: {len(names)} compared, {count} differences', flush=True)
+    return count
+
+
 def reconcile(rc, args, expected, removals):
     _, source, current, *options = args
     if not expected or removals is None or removals.intersection(expected):
@@ -61,9 +83,11 @@ def reconcile(rc, args, expected, removals):
     # will be handled by the ordinary copy below. Hash before replacing so
     # --backup-dir can preserve the displaced content in the same generation.
     candidates = []
+    # Periodic mode keeps cheap metadata comparisons and the independent
+    # move checks. It never bypasses inventory or deletion safeguards.
     for name, (size, _) in expected.items():
         local = moves.checked(current, name)
-        if local.is_file() and local.stat().st_size == size:
+        if CHECK_CALENDAR is None and local.is_file() and local.stat().st_size == size:
             candidates.append(name)
     if candidates:
         hashes = source_hashes(rc, source, candidates)

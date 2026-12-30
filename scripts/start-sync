@@ -1,48 +1,50 @@
 #!/bin/bash
 set -eu
-
-# --- 1. Exclude overlapping jobs ---
-# Follow the command link to the checkout. Do not begin a mirror while the
-# initial copy or verification could be changing its state. The worker repeats
-# the readiness check at execution time.
 cd "$(dirname "$(readlink -f "$0")")/.."
-if [[ $# -gt 1 ]]; then echo 'Usage: start-sync [--once|--schedule]' >&2; exit 2; fi
-if [[ ${1:-} == --schedule ]]; then
-    exec python3 scripts/schedule.py preview
-fi
-if systemctl is-active --quiet backup-baseline.service backup-verify.service backup.service; then
+usage() { echo 'Usage: start-sync [--once|--check-once|--schedule]' >&2; exit 2; }
+(( $# <= 1 )) || usage
+case "${1:-}" in
+    --schedule) exec python3 scripts/schedule.py preview ;;
+    --once|--check-once|'') ;;
+    *) usage ;;
+esac
+
+# Manual requests never arm timers. Both workers independently check the
+# baseline marker again after acquiring their locks.
+if systemctl is-active --quiet backup-baseline.service backup-verify.service backup.service backup-audit.service; then
     echo 'Wait for the current job to finish.' >&2
     exit 1
 fi
-
-# --- 2. Require verification before either kind of sync ---
-# Check every selected pair before touching the timer. The default enables
-# recurring runs across reboots. The once option waits for one foreground
-# systemctl request and leaves any existing timer setting unchanged.
 python3 scripts/backup.py ready
 case "${1:-}" in
-  '')
-      # Read fresh settings on each activation. Refuse a live schedule change
-      # so an outstanding timer cannot fire while replacing its definition.
-      timer=/etc/systemd/system/backup.timer
-      tmp=$(mktemp)
-      trap 'rm -f "$tmp"' EXIT
-      python3 scripts/schedule.py render > "$tmp"
-      if ! cmp -s "$tmp" "$timer"; then
-          if systemctl is-active --quiet backup.timer; then
-              echo 'Run stop-sync before changing the schedule.' >&2
-              exit 1
-          fi
-          grep -Fxq "WorkingDirectory=$PWD" /etc/systemd/system/backup.service
-          python3 scripts/schedule.py owned "$timer" || {
-              echo 'Refusing to overwrite an unrecognized timer.' >&2
-              exit 1
-          }
-          sudo -n install -m644 "$tmp" "$timer"
-          sudo -n systemctl daemon-reload
-      fi
-      sudo -n systemctl enable --now backup.timer
-      systemctl list-timers backup.timer ;;
-  --once) sudo -n systemctl start backup.service ;;
-  *) echo 'Usage: start-sync [--once|--schedule]' >&2; exit 2 ;;
+    --once) exec sudo -n systemctl start backup.service ;;
+    --check-once) exec sudo -n systemctl start backup-audit.service ;;
 esac
+
+# Validate the entire configuration before replacing either installed file.
+# Disarm both first via stop-sync when changing an existing schedule.
+if systemctl is-active --quiet backup.timer backup-audit.timer; then
+    echo 'Run stop-sync before applying schedules.' >&2
+    exit 1
+fi
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp"/backup{,-audit}.timer; rmdir "$tmp"' EXIT
+python3 scripts/schedule.py render > "$tmp/backup.timer"
+python3 scripts/schedule.py render-audit > "$tmp/backup-audit.timer"
+selected=$(python3 scripts/schedule.py timers)
+read -ra timers <<< "$selected"
+for unit in backup backup-audit; do
+    grep -Fxq "WorkingDirectory=$PWD" "/etc/systemd/system/$unit.service"
+    python3 scripts/schedule.py owned "/etc/systemd/system/$unit.timer" || {
+        echo "Refusing to replace unrecognized $unit.timer" >&2
+        exit 1
+    }
+done
+
+# A previously enabled but stopped audit must not return on reboot when
+# switching back to every-sync mode. Enable only the selected units.
+sudo -n systemctl disable --now backup.timer backup-audit.timer
+sudo -n install -m644 "$tmp"/*.timer /etc/systemd/system/
+sudo -n systemctl daemon-reload
+sudo -n systemctl enable --now "${timers[@]}"
+systemctl list-timers "${timers[@]}"

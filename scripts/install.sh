@@ -65,7 +65,7 @@ read -r mount root <<< "$config"
 # inside the service sandbox.
 # Generic names may belong to another backup tool. Check the unit search
 # path, including vendor units, before installing or disabling anything.
-for unit in backup.service backup-baseline.service backup-verify.service backup.timer; do
+for unit in backup.service backup-baseline.service backup-verify.service backup-audit.service backup.timer backup-audit.timer; do
     existing=$(systemctl show -p FragmentPath --value "$unit")
     if [[ -n $existing ]]; then
         if [[ $existing != "/etc/systemd/system/$unit" ]] ||
@@ -78,7 +78,7 @@ for unit in backup.service backup-baseline.service backup-verify.service backup.
     fi
 done
 
-if systemctl is-active --quiet backup.timer backup.service backup-baseline.service backup-verify.service; then
+if systemctl is-active --quiet backup.timer backup-audit.timer backup-audit.service backup.service backup-baseline.service backup-verify.service; then
     echo 'Stop existing backup and sync jobs before installation.'
     exit 1
 fi
@@ -89,8 +89,9 @@ if [[ ! -d $root ]]; then mkdir -p -m 700 "$root"; fi
 # any of them. The EXIT trap removes only generated files and their temporary
 # directory.
 stage=$(mktemp -d)
-trap 'rm -f "$stage"/backup*.service "$stage"/backup.timer; rmdir "$stage"' EXIT
+trap 'rm -f "$stage"/backup*.service "$stage"/backup*.timer; rmdir "$stage"' EXIT
 python3 scripts/schedule.py render > "$stage/backup.timer"
+python3 scripts/schedule.py render-audit > "$stage/backup-audit.timer"
 for file in systemd/*.service; do
     sed -e "s|@BASE@|$base|g;s|@USER@|$user|g;s|@MOUNT@|$mount|g;s|@ROOT@|$root|g" "$file" > "$stage/${file##*/}"
 done
@@ -120,5 +121,5 @@ if [[ -f $legacy ]] && grep -q 'Enable verified backup schedule' "$legacy"; then
     sudo rm -- "$legacy"
 fi
 sudo systemctl daemon-reload
-sudo systemctl disable --now backup.timer
+sudo systemctl disable --now backup.timer backup-audit.timer
 echo 'Installed. Scheduling disabled.'

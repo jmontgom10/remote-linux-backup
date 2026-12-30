@@ -19,6 +19,8 @@ configuration. Use the runner rather than directly invoking discovery.
 | test_policy.py | Invalid pair selection, stale verification, unsafe deletion, retention or hardware fault handling |
 | test_regression.py | Wrong restored contents, partial moves, wrong hashes, or a regression in one of the four original scenarios |
 | test_commands.py | Incorrect worker or timer selection, missing readiness checks, or unexpected privileged actions |
+| test_integrity.py | Calendar independence, legacy defaults, deferred hashing and read-only mismatch reporting |
+| test_reconcile.py | Late source changes, restricted deletion lists and hash-based replacements |
 
 The tests use synthetic inventories for boundary conditions, real local
 rclone for content comparisons, and stubs for service control. The original

@@ -202,7 +202,7 @@ making any removal decision.
 
 ### Content checks during sync
 
-Both scheduled sync and `start-sync --once` check SHA-256 for equal-size
+By default both scheduled sync and `start-sync --once` check SHA-256 for equal-size
 files even if modification times match. This can read the entire mirror
 and source during each run. With PowerShell hashing, only digests need to
 travel for unchanged files. With `track_moves = false`, SFTP-only comparisons
@@ -212,6 +212,50 @@ The safety guard remains active, but hashing is outside adaptive throttling.
 If the source inventory changes during copying, the job stops before the
 removal pass. Let the source settle and retry. The final pass can remove
 only previously approved filenames. A late change may need the next run.
+
+## Independent checksum schedule
+
+For a large dataset, use frequent metadata-based syncs and a less frequent
+read-only audit. On upgrade, stop the old jobs before pulling and run
+`./scripts/install.sh` once to install both timers. Installation leaves
+both disabled. Edit the Linux checkout's private `backup.toml` while stopped.
+Update an existing section rather than adding it twice.
+
+```toml
+[schedule]
+on_calendar = '*-*-* *:00,30:00'
+
+[integrity]
+mode = 'periodic'
+full_check_calendar = 'Sun *-*-* 02:00:00'
+```
+
+The first expression sets sync times. The second sets full SHA-256 checks.
+Both use the server's time zone unless you specify one, such as UTC.
+Allow time for each job and keep Windows awake. A long audit can delay
+or prevent an overlapping sync. A missed persistent tick may run on activation.
+
+1. Run `start-sync --schedule` to preview the two calendars while stopped.
+2. After baseline verification, use `start-sync --check-once` for a manual
+   audit or `start-sync --once` for a manual mirror pass. Neither arms timers.
+3. Only when ready, run `start-sync` to activate the configured timers.
+   Inspect them with `systemctl list-timers backup.timer backup-audit.timer`.
+4. Run `stop-sync` before editing schedules. This stops both jobs as well.
+   Preview and activate again to apply changes. To restore the original
+   policy, omit the integrity section or specify only `mode = 'every_sync'`
+   under it. Only the sync timer will then be enabled.
+
+Periodic sync checks size and modification time and still hashes likely moves.
+An edit preserving both metadata values may remain undetected until an audit.
+The audit compares relative paths and SHA-256 digests across enabled pairs.
+It reports source-only, mirror-only and mismatched paths in
+`journalctl -u backup-audit.service` (up to 20 names per category per pair).
+Differences cause a failed status. This can include normal pending changes.
+Review both versions and preserve any unique copy before repair. For a hidden
+edit, updating the intended Windows file's modification time allows the next
+sync to notice it. Rerun the audit to confirm. An audit does not repair the
+mirror, delete history, stop future timer ticks or establish baseline approval.
+Use `start-backup --verify` for initial approval.
 
 ## Reorganize files
 
@@ -282,9 +326,10 @@ the timer disabled and run `start-sync --once` as needed.
 | `start-backup --verify` | Start a separate background comparison. A fresh copy or verification clears prior approval for each processed pair. |
 | `stop-backup` | Interrupt the baseline copy or verification. Does not disable the sync timer. |
 | `start-sync --once` | Wait for one real mirror pass, including eligible deletions. Leaves the current timer setting alone. |
-| `start-sync --schedule` | Validate and preview the configured schedule without starting a job. |
-| `start-sync` | Apply the calendar and enable the timer now and at boot. A missed run can start immediately. |
-| `stop-sync` | Disable future runs and stop a running mirror. Does not stop a baseline. |
+| `start-sync --check-once` | Run one read-only audit, leaving both timers unchanged. |
+| `start-sync --schedule` | Validate and preview configured calendars without starting a job. |
+| `start-sync` | Apply calendars and enable configured timers now and at boot. |
+| `stop-sync` | Disable both timers and stop the mirror and audit. Does not stop a baseline. |
 | `python3 scripts/backup.py list` | Show enabled pairs after local validation. |
 | `python3 scripts/backup.py ready` | Check the selected verification records. |
 | `./scripts/preview.sh` | Dry-run a copy. No source file changes. |
@@ -298,9 +343,9 @@ no wake-on-LAN or instant retry when a sleeping computer returns.
 ## Monitor a job
 
 ```bash
-systemctl status backup-baseline backup-verify backup.service backup.timer
-journalctl -u backup-baseline -u backup-verify -u backup.service -n 40 --no-pager
-systemctl is-enabled backup.timer
+systemctl status backup-baseline backup-verify backup.service backup.timer backup-audit.service backup-audit.timer
+journalctl -u backup-baseline -u backup-verify -u backup.service -u backup-audit.service -n 40 --no-pager
+systemctl is-enabled backup.timer backup-audit.timer
 ```
 
 Read the unit name and most recent timestamps together. A previous failure

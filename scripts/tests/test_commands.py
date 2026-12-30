@@ -49,8 +49,8 @@ class Commands(TestCase):
         self.assertEqual(self.invoke('stop-backup'),['-n systemctl stop backup-baseline.service backup-verify.service'])
 
     def test_stop_sync_disarms_before_stopping_worker(self):
-        self.assertEqual(self.invoke('stop-sync'),['-n systemctl disable --now backup.timer',
-                                                 '-n systemctl stop backup.service'])
+        self.assertEqual(self.invoke('stop-sync'),['-n systemctl disable --now backup.timer backup-audit.timer',
+                                                 '-n systemctl stop backup.service backup-audit.service'])
 
     def test_busy_prevents_new_jobs(self):
         self.env['BUSY']='yes'
@@ -65,7 +65,7 @@ class Commands(TestCase):
         self.assertEqual(self.invoke('start-sync','--schedule'),[])
 
     def test_unverified_pair_cannot_start_timer_or_once(self):
-        for args in ([],['--once']):
+        for args in ([],['--once'],['--check-once']):
             with self.subTest(args=args):
                 self.assertEqual(self.invoke('start-sync',*args,success=False),[])
 
@@ -79,6 +79,7 @@ class Commands(TestCase):
         marker.write_text(json.dumps(['desktop.example.org','backup-reader','desk:/D:/Test/notes']))
         try:
             self.assertEqual(self.invoke('start-sync','--once'),['-n systemctl start backup.service'])
+            self.assertEqual(self.invoke('start-sync','--check-once'),['-n systemctl start backup-audit.service'])
         finally:
             marker.unlink()
             (dest/'current').rmdir()

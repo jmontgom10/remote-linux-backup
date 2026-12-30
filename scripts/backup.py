@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE
 import moves
-from reconcile import reconcile
+from reconcile import reconcile, audit
 
 # --- 1. Build the plan before changing any mirror ---
 # Keep the TOML order so a failure tells the operator which pairs were reached.
@@ -134,7 +134,7 @@ def run(root, src, mode):
         # Sync must begin with a matching marker. A new copy or comparison
         # removes it before doing any work. A failed comparison therefore cannot
         # leave an older success authorizing another sync.
-        if mode == 'sync':
+        if mode in ('sync','audit'):
             ready(root,src)
         else:
             verified.unlink(missing_ok=True)
@@ -146,6 +146,10 @@ def run(root, src, mode):
         # removal.
         incoming = files(src)
         require(incoming, 'Empty source')
+        if mode == 'audit':
+            # Do not create mirror directories, expire history or change
+            # the baseline marker during an independent integrity check.
+            return audit(rclone, src, current, incoming, files(current))
         current.mkdir(exist_ok=True)
         history.mkdir(exist_ok=True)
         existing = files(current)
@@ -188,7 +192,7 @@ def run(root, src, mode):
 if __name__ == '__main__':
     os.umask(0o077)
     mode, = sys.argv[1:]
-    require(mode in ('copy','verify','sync','ready','list','preview'),'Invalid mode')
+    require(mode in ('copy','verify','sync','audit','ready','list','preview'),'Invalid mode')
     drive()
     os.chdir(ROOT)
     settings = dict(TYPE='sftp',HOST=REMOTE['host'],USER=REMOTE['user'],
@@ -202,22 +206,25 @@ if __name__ == '__main__':
     selected = pairs()
     for root,src in selected:
         print(src,'->',root,flush=True)
-        if mode in ('ready','sync'):
+        if mode in ('ready','sync','audit'):
             ready(root,src)
     if mode in ('list','ready'):
         sys.exit(0)
 
     # --- Serialize the whole plan ---
-    # A second job must fail immediately instead of waiting and running against
-    # stale assumptions. Preview takes the same lock but bypasses run so it
-    # cannot clear a verification marker or expire history.
+    # A scheduled audit may coincide with a long sync. Let it wait for the
+    # writer before reading any inventories. Other jobs refuse overlap.
     with (ROOT/'.run-lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, fcntl.LOCK_EX if mode=='audit' else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        differences = 0
         for root,src in selected:
             if mode=='copy':
                 root.mkdir(parents=True,exist_ok=True)
             print('Processing',root,flush=True)
             if mode=='preview':
                 rc('copy',src,root/'current','--dry-run','--create-empty-src-dirs')
+            elif mode=='audit':
+                differences += run(root,src,mode)
             else:
                 run(root,src,mode)
+        require(not differences, f'Full checksum audit found {differences} differences')

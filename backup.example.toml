@@ -4,6 +4,12 @@
 # Other examples: 'hourly', '*-*-* 02:00:00', 'Mon..Fri 18:30:00'
 on_calendar = '*-*-* *:00,30:00'
 
+# Uncomment both lines and the section heading to use lightweight syncs
+# and a separate read-only SHA-256 audit. Omit for the original every-sync policy.
+# [integrity]
+# mode = 'periodic'
+# full_check_calendar = 'Sun *-*-* 02:00:00'
+
 [remote]
 # Set false for accounts restricted to SFTP without Windows PowerShell.
 track_moves = true

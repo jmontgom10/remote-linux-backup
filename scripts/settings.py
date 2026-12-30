@@ -10,8 +10,25 @@ CONFIG = BASE / 'backup.toml'
 if not CONFIG.is_file():
     raise SystemExit('Copy backup.example.toml to backup.toml and configure this host first.')
 DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
-if set(DATA) - {'schedule'} != {'remote','storage','monitor','pair'}:
-    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule] and [[pair]]')
+if set(DATA) - {'schedule','integrity'} != {'remote','storage','monitor','pair'}:
+    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule] and [integrity], and [[pair]]')
+
+
+def integrity_calendar(data):
+    # Preserve full comparisons on older installations. A typo must not
+    # silently switch off either the old checks or the scheduled audit.
+    policy = data.get('integrity', {'mode':'every_sync'})
+    if isinstance(policy, dict):
+        if policy == {'mode':'every_sync'}:
+            return None
+        if set(policy) == {'mode','full_check_calendar'} and policy['mode'] == 'periodic':
+            value = policy['full_check_calendar']
+            if isinstance(value,str) and value.strip():
+                return value
+    raise SystemExit('Use [integrity] mode="every_sync" or mode="periodic" with full_check_calendar')
+
+
+CHECK_CALENDAR = integrity_calendar(DATA)
 
 # --- 2. Map configuration sections to consumers ---
 # The backup engine checks the primary filesystem before writing. The guard

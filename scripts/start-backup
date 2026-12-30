@@ -16,7 +16,7 @@ cd "$(dirname "$(readlink -f "$0")")/.."
 # Refuse to compete with an enabled running timer or active work. The Python
 # worker also acquires a lock because a separate process could start just after
 # this check.
-if systemctl is-active --quiet backup.timer backup.service backup-baseline.service backup-verify.service; then
+if systemctl is-active --quiet backup.timer backup-audit.timer backup-audit.service backup.service backup-baseline.service backup-verify.service; then
     echo "A job or timer is active. Check status before starting." >&2
     exit 1
 fi

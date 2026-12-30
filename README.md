@@ -57,14 +57,32 @@ The commands use sudo for systemctl. If needed, authenticate with sudo -v first.
 | stop-backup | Stop a copy or verification |
 | start-backup --verify | Compare the full contents of both sides after copying |
 | start-sync --once | Run a single verified mirror pass, leaving the timer unchanged |
-| start-sync --schedule | Preview the configured calendar and upcoming runs without enabling it |
-| start-sync | Apply the configured calendar and enable the persistent timer across reboots |
-| stop-sync | Disable the timer and stop the active sync |
+| start-sync --check-once | Run a read-only SHA-256 audit without enabling timers |
+| start-sync --schedule | Preview the configured calendars without enabling them |
+| start-sync | Apply and enable the configured persistent timers |
+| stop-sync | Disable both timers and stop sync and audit workers |
 
 The optional [schedule section](doc/users-guide.md#choose-a-sync-schedule)
 in `backup.toml` sets one calendar for all enabled pairs. Without it, sync
 defaults to every half hour. Stop sync before editing, preview the new
 schedule and run `start-sync` to apply it. No reinstall is needed.
+
+For [periodic verification](doc/users-guide.md#independent-checksum-schedule),
+upgrade once with `./scripts/install.sh` to install the additional units.
+The following example runs lightweight syncs every half hour and checks all
+file contents on Sundays. Both calendars use server time by default.
+
+```toml
+[schedule]
+on_calendar = '*-*-* *:00,30:00'
+
+[integrity]
+mode = 'periodic'
+full_check_calendar = 'Sun *-*-* 02:00:00'
+```
+
+The audit reports differences in `journalctl -u backup-audit.service`.
+It never repairs files or changes verification markers.
 
 A missed timer tick can cause immediate execution on activation. A failed
 run does not retry within the job. An enabled timer retries on the next tick.
@@ -81,7 +99,7 @@ or set BACKUP_SERVER and BACKUP_IDENTITY in your session.
 
 Pairs run sequentially. A fault halts the job without rolling back completed
 pairs. Empty sources, wrong mounts, unverified syncs and overlapping jobs
-are refused. Sync compares hashes for equal-size files, including edits
+are refused. Without an integrity section, sync compares hashes for equal-size files, including edits
 with preserved timestamps. Each host reads the candidate bytes on every run.
 SFTP-only mode streams those bytes over the network. Sync stops before
 deleting more than 5% of files rounded down, minimum one and maximum 100.

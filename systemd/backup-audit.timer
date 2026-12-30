@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify configured backup pairs by SHA-256
+
+[Timer]
+OnCalendar=@CALENDAR@
+Persistent=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

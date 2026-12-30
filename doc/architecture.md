@@ -15,6 +15,9 @@ flowchart TD
     V["start-backup --verify"] --> D["verify service"]
     S["start-sync"] --> T["persistent configurable timer"]
     T --> M["sync service"]
+    S -->|periodic mode| AT["backup-audit.timer"]
+    AT --> AU["backup-audit.service"]
+    AU --> G
     O["start-sync --once"] --> M
     C --> G["guard.py"]
     D --> G
@@ -58,7 +61,7 @@ four links under `/usr/local/bin`. This explains why a script edit takes
 effect on the next invocation but a template edit requires reinstallation.
 The old activation hook is retired. Nothing schedules sync after verification.
 
-The three services are systemd oneshots with no start timeout. They run as
+The four services are systemd oneshots with no start timeout. They run as
 the installing user in the checkout with journal access, a private temporary
 directory, restrictive file permissions, read-only home and a write exception
 for the storage root. `RequiresMountsFor` orders startup after the mount.
@@ -111,6 +114,7 @@ helpers in the source.
 | `preview` | Acquire the run lock and simulate `copy --dry-run`. No data transfer, sync deletion plan or verification. |
 | `copy` | Clear prior verification for the pair. Add or replace files, archive displaced versions and retain destination-only files. |
 | `verify` | Clear prior verification and run `check --download` against both sides. Write a new marker only on success. It can create missing container directories but never repairs contents. |
+| `audit` | Require verification, compare path sets and SHA-256 for common files, and retain existing markers. Differences fail the job after all pairs have been compared. |
 | `sync` | Require verification. Archive changes, mirror removals after transfers, then expire eligible history. The marker persists across syncs. |
 
 ### A concrete file lifecycle
@@ -156,7 +160,7 @@ partial progress.
 ### Copy and deletion boundaries
 
 [reconcile.py](../scripts/reconcile.py) checks the source inventory before
-copying and again after a non-deleting copy. It compares SHA-256 for files
+copying and again after a non-deleting copy. In every-sync mode it compares SHA-256 for files
 of equal size, forces mismatches through a targeted copy with history and
 leaves unchanged payloads in place. In SFTP-only mode the hash computation
 streams bytes through rclone. With PowerShell available the remote digest
@@ -237,7 +241,16 @@ has no adaptive bandwidth cap, though the service guard still supervises it.
 
 ## Scheduling, recovery and test boundaries
 
-The [timer](../systemd/backup.timer) is a template. During installation and
+The [audit timer](../systemd/backup-audit.timer) uses
+`integrity.full_check_calendar` in periodic mode. Its [service](../systemd/backup-audit.service)
+runs the guard with `audit`. It is ordered after a simultaneous sync, and
+waits for the shared run lock before listing any files. Other jobs still
+refuse overlap. The audit reads common files on both hosts, checks source
+inventory again, and logs path differences. It never invokes reconciliation.
+In every-sync mode the installed audit timer is dormant and only the sync
+timer is selected. The manual audit command is available in either mode.
+
+The [sync timer](../systemd/backup.timer) is a template. During installation and
 when enabling sync, [schedule.py](../scripts/schedule.py) reads
 `schedule.on_calendar` and checks the expression with the host's
 `systemd-analyze calendar`. Without the section it uses minutes 00 and 30.
