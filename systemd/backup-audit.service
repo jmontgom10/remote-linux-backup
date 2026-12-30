@@ -6,6 +6,7 @@ RequiresMountsFor=@MOUNT@
 
 [Service]
 Type=oneshot
+SuccessExitStatus=75 76
 User=@USER@
 WorkingDirectory=@BASE@
 SupplementaryGroups=systemd-journal

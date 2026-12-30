@@ -17,6 +17,7 @@ configuration. Use the runner rather than directly invoking discovery.
 | File | What a failure may indicate |
 | --- | --- |
 | test_policy.py | Invalid pair selection, stale verification, unsafe deletion, retention or hardware fault handling |
+| test_protection.py | Deletion budgets, protected paths, stale approvals, archive recovery, checksum races and worker exit codes |
 | test_regression.py | Wrong restored contents, partial moves, wrong hashes, or unsafe move handling |
 | test_commands.py | Incorrect worker or timer selection, missing readiness checks, or unexpected privileged actions |
 | test_integrity.py | Calendar independence, legacy defaults, deferred hashing and read-only mismatch reporting |

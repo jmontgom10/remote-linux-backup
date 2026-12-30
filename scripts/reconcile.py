@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import errno
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -28,7 +29,7 @@ def inventory(rc, source, expected):
     actual = {item['Path']: (item['Size'], item['ModTime'])
               for item in listing if not item['IsDir']}
     if not actual or actual != expected:
-        raise RuntimeError('Source changed or became empty during sync')
+        raise moves.SourceChanged('Source changed or became empty during inventory')
     return {item['Path'] for item in listing if item['IsDir']}
 
 
@@ -54,7 +55,15 @@ def audit(rc, source, current, expected, existing):
     # when a new or missing file already proves the trees differ. A source
     # change during the scan must not be reported as a clean verification.
     names = sorted(expected.keys() & existing.keys())
-    hashes = source_hashes(rc, source, names) if names else {}
+    try:
+        hashes = source_hashes(rc, source, names) if names else {}
+    except moves.SourceChanged:
+        raise
+    except (RuntimeError, FileNotFoundError, subprocess.CalledProcessError):
+        # On SFTP-only accounts confirm a changed inventory before treating
+        # a generic read error as a source change.
+        inventory(rc, source, expected)
+        raise
     mismatches = [n for n in names
                   if moves.digest(moves.checked(current, n)) != hashes[n]]
     inventory(rc, source, expected)

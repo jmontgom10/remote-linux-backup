@@ -10,6 +10,12 @@ on_calendar = '*-*-* *:00,30:00'
 # mode = 'periodic'
 # full_check_calendar = 'Sun *-*-* 02:00:00'
 
+# Optional per-pair deletion budget. Set all three to zero for manual review.
+[deletion]
+percent = 5
+minimum = 1
+maximum = 100
+
 [remote]
 # Set false for accounts restricted to SFTP without Windows PowerShell.
 track_moves = true

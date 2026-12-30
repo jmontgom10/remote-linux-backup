@@ -15,8 +15,22 @@ try:
     DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
 except tomllib.TOMLDecodeError as error:
     raise SystemExit(f'Invalid TOML in {CONFIG}: {error}') from None
-if set(DATA) - {'schedule','integrity'} != {'remote','storage','monitor','pair'}:
-    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule] and [integrity], and [[pair]]')
+if set(DATA) - {'schedule','integrity','deletion'} != {'remote','storage','monitor','pair'}:
+    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule], [deletion] and [integrity], and [[pair]]')
+
+
+def deletion_policy(data):
+    # Require the entire budget when supplied so a typo cannot widen it.
+    policy = data.get('deletion', dict(percent=5, minimum=1, maximum=100))
+    if (not isinstance(policy, dict) or set(policy) != {'percent','minimum','maximum'}
+            or any(type(v) is not int for v in policy.values())
+            or not 0 <= policy['percent'] <= 100
+            or not 0 <= policy['minimum'] <= policy['maximum'] <= 2**63-1):
+        raise SystemExit('Invalid [deletion]: use integer percent (0-100), minimum and maximum (0 <= minimum <= maximum)')
+    return policy
+
+
+DELETION = deletion_policy(DATA)
 
 
 def integrity_calendar(data):

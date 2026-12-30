@@ -21,7 +21,7 @@ class Commands(TestCase):
         # Every privileged request terminates at a stub. The fake inventory
         # fails deliberately if a supposedly read-only command reaches rclone.
         self.stub('sudo','echo "$*" >> "$TRACE"')
-        self.stub('systemctl','test "$1" = is-active && test "$BUSY" = yes')
+        self.stub('systemctl','if [[ $1 == show ]]; then echo "${STATUS:-0}"; else test "$1" = is-active && test "$BUSY" = yes; fi')
         self.stub('findmnt','echo "$UUID"')
         self.stub('rclone','echo "rclone $*" >> "$TRACE"; exit 9')
         self.stub('ssh','exit 9')
@@ -80,6 +80,16 @@ class Commands(TestCase):
         try:
             self.assertEqual(self.invoke('start-sync','--once'),['-n systemctl start backup.service'])
             self.assertEqual(self.invoke('start-sync','--check-once'),['-n systemctl start backup-audit.service'])
+            for status in ('75','76','77'):
+                self.env['STATUS'] = status
+                self.invoke('start-sync','--once',success=False)
+            token = '1-'+'a'*64
+            self.assertEqual(self.invoke('start-sync','--approve-deletions','all',success=False),[])
+            if os.geteuid() != 0:
+                calls = self.invoke('start-sync','--approve-deletions',token)
+                self.assertEqual(len(calls),1)
+                self.assertIn('systemd-run --unit=backup-approval',calls[0])
+                self.assertTrue(calls[0].endswith('guard.py approve '+token))
         finally:
             marker.unlink()
             (dest/'current').rmdir()

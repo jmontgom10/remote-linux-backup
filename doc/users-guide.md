@@ -331,6 +331,8 @@ the timer disabled and run `start-sync --once` as needed.
 | `start-sync --once` | Wait for one real mirror pass, including eligible deletions. Leaves the current timer setting alone. |
 | `start-sync --check-once` | Run one read-only audit, leaving both timers unchanged. |
 | `start-sync --schedule` | Validate and preview configured calendars without starting a job. |
+| `start-sync --review-deletions` | List unmatched removals for every verified pair without syncing. |
+| `start-sync --approve-deletions TOKEN` | Run one sync for the reviewed pair with timers off. |
 | `start-sync` | Apply calendars and enable configured timers now and at boot. |
 | `stop-sync` | Disable both timers and stop the mirror and audit. Does not stop a baseline. |
 | `python3 scripts/backup.py list` | Show enabled pairs after local validation. |
@@ -342,6 +344,51 @@ sudo. If sudo requires a password, run `sudo -v` in your own terminal first.
 The timer follows the configured calendar. It does
 not watch files continuously. A long job skips overlapping starts. There is
 no wake-on-LAN or instant retry when a sleeping computer returns.
+
+## Review protected deletions
+
+On upgrade, stop the timers and run `./scripts/install.sh` once to update the
+systemd service definitions. Installation leaves the timers disabled.
+The optional top-level table below shows the defaults for every enabled pair.
+Supply all three as whole numbers. The worker multiplies the current file
+count by the percentage (0–100), rounds down and clamps the result between
+the minimum and maximum. Set all three to zero for manual review of every
+unmatched file deletion. Replacements and verified moves have separate rules.
+
+```toml
+[deletion]
+percent = 5
+minimum = 1
+maximum = 100
+```
+
+With 13 files, two unmatched deletions exceed the default allowance of one.
+The affected pair stays unchanged. Earlier pairs may already have completed.
+Stop automatic retries before restoring files or approving a change.
+
+```bash
+stop-sync
+start-sync --review-deletions
+```
+
+Check the Windows drive, selected source and destination, and **every proposed
+path**. If the loss was accidental, restore the Windows originals and repeat
+the review. For intentional over-limit deletions, copy the complete token for
+that pair, replacing TOKEN below. Keep Windows files stable during this step.
+
+```bash
+start-sync --approve-deletions TOKEN
+start-sync --check-once
+```
+
+Approval performs a real sync for that pair, including moves, uploads,
+archiving and normal history expiry. The check afterward covers all enabled
+pairs. Both timers stay off. The token identifies a plan, not a standing
+exemption. Review again if inventories, protected files or policy change.
+An empty source always stops the job. No token is needed within budget.
+The approval job uses `sudo systemd-run` as the backup account, with output
+in the terminal. To interrupt that job use `sudo systemctl stop backup-approval.service`.
+Completed changes are not rolled back.
 
 ## Monitor a job
 
@@ -357,10 +404,18 @@ can still appear in the journal after a successful retry.
 | Display | Interpretation |
 | --- | --- |
 | `activating (start)` on a worker | The oneshot is running. |
-| `inactive` and successful finish | The job completed and no worker remains. |
-| `failed` or `PAUSED` | Examine the preceding error. A deliberate safety stop can appear as a failure. |
+| `inactive` | No worker remains. Check the journal and exit status for the outcome. |
+| `SKIPPED` (75) | A lock was busy. The next scheduled run can try again. |
+| `INCOMPLETE` (76) | The source changed during processing. No clean verification was established. |
+| `BLOCKED` (77) | The deletion policy protected the pair. Review the proposal above. |
+| `FAILED` | Inspect the preceding error. A stable audit difference, including a protected mirror-only file, still fails verification. |
 | Timer `active (waiting)` | The scheduler is armed. A worker may be idle. |
 | Timer `disabled` | It is not enabled at boot. Check active state too, or use `stop-sync` to stop both. |
+
+Run `systemctl show backup.service backup-audit.service -p Id -p ExecMainStatus`
+to see the last worker codes. A scheduled worker can exit cleanly from
+systemd's perspective while reporting 75, 76 or 77. Manual one-shot commands
+return these nonzero codes. None of these outcomes disables a timer.
 
 From Windows, the optional helper uses a **separate Windows-to-Linux SSH
 connection**. Set up that key and trusted host entry before using it.
@@ -425,7 +480,7 @@ file recovery, not a Windows system image or a backup of Windows permissions.
 | Wrong drive or missing mount | Stop jobs. Use `findmnt` to confirm every required mount and UUID. Do not write to the empty mount directory. |
 | Empty source | Confirm the drive, permissions and source path. The guard against an empty listing also blocks intentionally clearing a mirror. |
 | Verification fails | Review differing or extra paths. Preserve unique versions separately. A same-size, same-time mismatch may need targeted replacement before rechecking. |
-| Deletion limit exceeded | Inspect source changes and possible missing folders. Sync permits 5% of current files rounded down, minimum one and maximum 100. Replacements are separate. Investigate before manually reconciling large changes. |
+| Deletion limit exceeded | Inspect source changes and possible missing folders. Follow [review protected deletions](#review-protected-deletions). |
 | CPU, voltage, USB or I/O fault | Stop scheduling, inspect `journalctl -k -n 60` and check cooling, power and cables. On a Pi run `vcgencmd measure_temp` and `vcgencmd get_throttled`. Retry only after resolving the cause. |
 | Control connection failed | Check for another process using local port 15572 and confirm rclone supports remote control. |
 | Busy job or lock | Check active units and wait or use the appropriate stop command. A lock filename can remain after exit. Do not delete lock files to bypass an active job. |

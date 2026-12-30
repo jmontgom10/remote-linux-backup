@@ -5,10 +5,11 @@
 # the whole plan, then calls run once per enabled pair. The helpers above run
 # handle the storage rules and the two ways of launching rclone.
 import fcntl, json, os, shutil, subprocess, sys, time, re
+import hashlib
 from pathlib import Path
 from datetime import datetime, timezone
 
-from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE
+from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE, DELETION
 import moves
 from reconcile import reconcile, audit
 
@@ -96,7 +97,7 @@ def rclone(*args, capture=False):
             '--low-level-retries','1','--transfers','1','--checkers','2',
             '--multi-thread-streams','0','--stats','1m','--stats-log-level','NOTICE',*args])
     return subprocess.run(['rclone','--config','/dev/null','--retries','1',
-        '--transfers','2','--checkers','4','--stats','1m','--stats-log-level','NOTICE',
+        '--transfers','2','--checkers','4','--stats','0' if capture else '1m','--stats-log-level','NOTICE',
         *args], check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
 
 # Index relative names with size and timestamp. Only move candidates need
@@ -123,10 +124,38 @@ def expire(history):
 # --- 5. Process one destination under an exclusive lock ---
 # The lock file can survive a reboot. The kernel lock on its open descriptor
 # determines ownership and is released on exit, including exception paths.
-def run(root, src, mode):
+class Blocked(RuntimeError):
+    """No permission to apply this pair's deletion plan."""
+
+
+class Busy(BlockingIOError):
+    """Only lock acquisition may signal an expected scheduling collision."""
+
+
+def acquire(lock):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Busy('Another backup operation holds the lock') from None
+
+
+def budget(count):
+    return min(DELETION['maximum'], max(DELETION['minimum'], count * DELETION['percent'] // 100))
+
+
+def review_id(root, src, incoming, existing, planned, removals):
+    # Include both inventories, verified moves and local file identities.
+    # A replacement with the same name, size and timestamp still invalidates
+    # the review. No persistent permission is left for future timer runs.
+    targets = [(n, moves.stamp(moves.checked(root/'current', n))) for n in sorted(removals)]
+    plan = [identity(src), str(root), UUID, DELETION, incoming, existing, planned, targets]
+    return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
+
+
+def run(root, src, mode, approval=None):
     require(root.resolve() == root and root.is_dir(), 'Invalid destination')
     with (root/'.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        acquire(lock)
         current, history, verified = root/'current', root/'history', root/'.verified'
         require(not current.is_symlink() and not history.is_symlink(), 'Unsafe destination')
 
@@ -134,7 +163,7 @@ def run(root, src, mode):
         # Sync must begin with a matching marker. A new copy or comparison
         # removes it before doing any work. A failed comparison therefore cannot
         # leave an older success authorizing another sync.
-        if mode in ('sync','audit'):
+        if mode in ('sync','audit','review','approve'):
             ready(root,src)
         else:
             verified.unlink(missing_ok=True)
@@ -150,10 +179,11 @@ def run(root, src, mode):
             # Do not create mirror directories, expire history or change
             # the baseline marker during an independent integrity check.
             return audit(rclone, src, current, incoming, files(current))
-        current.mkdir(exist_ok=True)
-        history.mkdir(exist_ok=True)
+        if mode in ('copy','verify'):
+            current.mkdir(exist_ok=True)
+            history.mkdir(exist_ok=True)
         existing = files(current)
-        limit = min(100,max(1,len(existing)//20))
+        limit = budget(len(existing))
         missing = existing.keys() - incoming.keys()
         print(mode, len(incoming),'source files,',len(missing),'destination-only',flush=True)
 
@@ -164,16 +194,34 @@ def run(root, src, mode):
         # reads both sides and records success only after rclone exits cleanly.
         archive = history / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
         options = ['--backup-dir',archive,'--create-empty-src-dirs']
-        if mode == 'sync':
+        if mode in ('sync','review','approve'):
             # Plan first so a large folder rename does not look like mass
             # deletion. Refuse the entire plan before moving even one file if
             # the unmatched originals exceed the existing safety threshold.
             planned = moves.plan(src, current, incoming, existing)
             remaining = len(missing) - len(planned)
             print(len(planned),'matched moves,',remaining,'unmatched deletions',flush=True)
-            require(remaining <= limit, 'Deletion limit exceeded')
-            moves.apply(current, planned)
             approved = missing - {old for old, *_ in planned}
+            if mode == 'review' or (mode == 'sync' and remaining > limit):
+                print(f'Proposed removals: {remaining}, automatic limit: {limit}', flush=True)
+                names = sorted(approved)
+                for name in (names if mode == 'review' else names[:20]):
+                    print(f'{"Proposed" if mode == "review" else "Protected"}: {name!r}', flush=True)
+                if mode != 'review' and remaining > 20:
+                    print(f'{remaining-20} more. Use start-sync --review-deletions for all paths.')
+            if mode == 'review':
+                if remaining > limit:
+                    return review_id(root, src, incoming, existing, planned, approved)
+                return None
+            if mode == 'approve':
+                if remaining <= limit or approval != review_id(root, src, incoming, existing, planned, approved):
+                    raise Blocked('Plan changed or invalid approval. Review again.')
+                limit = remaining
+                print(f'Approved {remaining} reviewed removals for this sync only.', flush=True)
+            elif remaining > limit:
+                raise Blocked(f'Deletion limit exceeded ({remaining} > {limit}). Pair unchanged. Run start-sync --review-deletions.')
+            history.mkdir(exist_ok=True)
+            moves.apply(current, planned)
             rc('sync',src,current,*options,'--delete-after','--max-delete',str(limit),
                inventory=incoming, removals=approved)
             expire(history)
@@ -189,10 +237,14 @@ def run(root, src, mode):
 # Restrict new files to the service account. Supply the SFTP settings through
 # the environment so subprocesses can use the desk alias without a shared rclone
 # configuration. Disable remote shell commands on Windows.
-if __name__ == '__main__':
+def main(mode, token=None):
     os.umask(0o077)
-    mode, = sys.argv[1:]
-    require(mode in ('copy','verify','sync','audit','ready','list','preview'),'Invalid mode')
+    require(mode in ('copy','verify','sync','audit','ready','list','preview','review','approve'),'Invalid mode')
+    if mode == 'approve':
+        require(token and re.fullmatch(r'[1-9][0-9]*-[a-f0-9]{64}',token),'Invalid approval token')
+        pair, approval = token.split('-')
+    else:
+        require(token is None, 'Unexpected argument')
     drive()
     os.chdir(ROOT)
     settings = dict(TYPE='sftp',HOST=REMOTE['host'],USER=REMOTE['user'],
@@ -206,18 +258,26 @@ if __name__ == '__main__':
     selected = pairs()
     for root,src in selected:
         print(src,'->',root,flush=True)
-        if mode in ('ready','sync','audit'):
+        if mode in ('ready','sync','audit','review','approve'):
             ready(root,src)
     if mode in ('list','ready'):
         sys.exit(0)
 
     # --- Serialize the whole plan ---
-    # A scheduled audit may coincide with a long sync. Let it wait for the
-    # writer before reading any inventories. Other jobs refuse overlap.
+    # A waiting audit gets the next turn even under rapid sync schedules.
+    # A sync meeting a running audit skips this tick without queuing work.
     with (ROOT/'.run-lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX if mode=='audit' else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if mode == 'audit':
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            acquire(lock)
+        if mode == 'approve':
+            require(int(pair) <= len(selected), 'Unknown pair. Review again.')
+            root, src = selected[int(pair)-1]
+            print('Applying reviewed sync for', root, flush=True)
+            return run(root, src, mode, approval)
         differences = 0
-        for root,src in selected:
+        for index,(root,src) in enumerate(selected, 1):
             if mode=='copy':
                 root.mkdir(parents=True,exist_ok=True)
             print('Processing',root,flush=True)
@@ -225,6 +285,36 @@ if __name__ == '__main__':
                 rc('copy',src,root/'current','--dry-run','--create-empty-src-dirs')
             elif mode=='audit':
                 differences += run(root,src,mode)
+            elif mode=='review':
+                digest = run(root,src,mode)
+                if digest:
+                    print(f'Review token: {index}-{digest}', flush=True)
             else:
                 run(root,src,mode)
         require(not differences, f'Full checksum audit found {differences} differences')
+
+
+def execute(mode, *args):
+    # Only known, expected conditions get dedicated statuses. A checksum
+    # mismatch, transport failure or unexpected I/O error remains a failure.
+    try:
+        main(mode, *args)
+        return 0
+    except Busy as error:
+        print(f'SKIPPED {mode}: {error}', file=sys.stderr)
+        return 75
+    except Blocked as error:
+        print(f'BLOCKED {mode}: {error}', file=sys.stderr)
+        return 77
+    except moves.SourceChanged as error:
+        print(f'INCOMPLETE {mode}: {error}. Retry with a stable source.', file=sys.stderr)
+        return 76
+    except subprocess.CalledProcessError as error:
+        print(f'FAILED {mode}: {error.cmd[0]} exited {error.returncode}', file=sys.stderr)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f'FAILED {mode}: {error}', file=sys.stderr)
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(execute(*sys.argv[1:]))

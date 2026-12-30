@@ -5,12 +5,12 @@ from pathlib import Path
 from settings import PI, DEVICES
 
 # --- 1. Convert a fault into a service failure ---
-# This supervisor runs for copy, verification and sync. PAUSED means the guard
+# This supervisor runs for copy, verification and sync. FAILED means the guard
 # exits unsuccessfully. systemd then stops remaining processes in the unit.
 # Resuming requires a new invocation.
 def check(ok, reason):
     if not ok:
-        raise SystemExit('PAUSED: ' + reason)
+        raise SystemExit('FAILED guard: ' + reason)
 
 def output(*args):
     return subprocess.check_output(args, text=True, timeout=5).strip()
@@ -69,7 +69,8 @@ def guard():
     sensors(True)
     check(kernel.poll() is None,'kernel monitor unavailable')
     os.environ['RCLONE_LOW_LEVEL_RETRIES']='1'
-    job = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),sys.argv[1] if len(sys.argv)>1 else 'copy'],
+    args = sys.argv[1:] or ['copy']
+    job = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),*args],
                            stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     sel.register(job.stdout,selectors.EVENT_READ,'copy')
 
@@ -100,11 +101,13 @@ def guard():
             # status and sample the hardware once more before ending the journal
             # subscription.
             if not block:
-                check(job.wait()==0,'copy failed')
+                status = job.wait()
                 sensors(True)
                 check(devices()==original,'USB devices changed')
                 kernel.terminate()
-                return
+                # Preserve the worker's specific outcome for systemd. Never
+                # turn a failed hardware check into a routine missed tick.
+                return status
 
         # Timed checks also run when neither pipe produces data. Sample about
         # every three seconds but log normal readings only every thirty seconds.
@@ -118,4 +121,7 @@ def guard():
                 report += 30
 
 if __name__=='__main__':
-    guard()
+    try:
+        sys.exit(guard())
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        sys.exit(f'FAILED guard: {error}')

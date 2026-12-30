@@ -99,7 +99,7 @@ helpers in the source.
    recursive `lsjson --files-only`, rejects an empty source, prepares the
    directories and chooses the operation. The path sets use memory in
    proportion to the file count, regardless of total bytes.
-6. **Serialize the plan.** The entry point takes an exclusive nonblocking
+6. **Serialize the plan.** The entry point takes an exclusive
    `.run-lock` across the pair loop. `run()` also locks each destination's
    `.lock`. Open descriptors own the locks. A leftover filename alone does
    not indicate a running job. The first error ends the run. Earlier pair
@@ -146,16 +146,27 @@ later if sync is disabled or failing.
 
 ```text
 missing = old-only paths minus content-verified moves
-limit   = min(100, max(1, floor(number of current files / 20)))
+limit   = min(maximum, max(minimum, floor(current file count * percent / 100)))
 ```
 
-For 30 existing files the limit is 1. For 200 it is 10. For 10,000 it is
+With the default 5 percent, floor 1 and cap 100, for 30 files the limit is 1.
+For 200 it is 10. For 10,000 it is
 100. Exceeding the limit rejects the pair before sync. The worker also
 passes `--max-delete` and `--delete-after` to rclone because the source
 can change between inventory and transfer. Same-path replacements do not
 count. Unmatched renames can still appear as additions and deletions. These checks
 cannot make a changing source into an atomic snapshot. A failure can leave
 partial progress.
+
+The scheduled journal lists up to 20 protected paths. Review enumerates
+every unmatched path and issues an over-budget token per pair. Its prefix
+selects the enabled pair. The digest covers host and source identity, root,
+volume UUID, policy, both size/time inventories, planned moves and the local
+stat identity of each proposed removal. Approval recomputes the plan under
+both locks before mutation. Only an exact match raises the rclone cap to the
+reviewed count for this invocation. The ordinary filtered deletion list,
+source rechecks, verification marker and history rules continue to apply.
+The digest detects stale plans and conveys no authentication or expiry.
 
 ### Copy and deletion boundaries
 
@@ -206,8 +217,13 @@ the job. These checks supplement periodic sampling.
 In Pi mode, active low bits of `get_throttled`, missing sensor readings or
 temperatures outside the open interval 0–75°C stop the job. Historical
 upper bits alone do not. Normal readings are logged about every 30 seconds.
-The guard checks again before accepting worker success. `PAUSED` means
-termination with a failure status. There is no suspended process to unfreeze.
+The guard checks again before returning the worker status. Lock contention
+(75), a changed source (76) and a blocked deletion plan (77) are distinct
+from failure. The sync service accepts all three as handled outcomes and
+the audit accepts 75 and 76. A stable checksum discrepancy still fails.
+Windows hashing reports a missing file by index over stdout. The SSH caller
+captures stderr to prevent XML and encoded commands reaching the journal.
+SFTP-only audits recheck inventory after a read failure to detect churn.
 
 ### The controller decides how fast a Pi transfer may run
 

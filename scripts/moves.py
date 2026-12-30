@@ -18,15 +18,25 @@ from settings import REMOTE
 # Send one fixed PowerShell program over OpenSSH instead. Only base64 JSON
 # travels on stdin. File names are data, never interpolated into shell code.
 # Echo the index alongside each digest so an incomplete reply fails closed.
+class SourceChanged(RuntimeError):
+    """The current inventory became stale before checksums were complete."""
+
+
 HASH_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 try {
     $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())
     $paths = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))
     $sha = [Security.Cryptography.SHA256]::Create()
     $i = 0
     foreach ($p in $paths) {
-        $stream = [IO.File]::OpenRead($p)
+        try {
+            $stream = [IO.File]::OpenRead($p)
+        } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            [Console]::WriteLine(('MISSING {0}' -f $i))
+            exit 42
+        }
         try {
             $digest = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
         } finally {
@@ -56,7 +66,16 @@ def windows_hashes(source, names):
         '-i', REMOTE['key'], '-l', REMOTE['user'], '--', REMOTE['host'],
         'powershell.exe -NoProfile -NonInteractive -EncodedCommand ' + program,
     ]
-    reply = subprocess.run(cmd, input=payload, stdout=subprocess.PIPE, check=True)
+    # Keep encoded commands and PowerShell XML out of the service journal.
+    # Only a specific missing-file reply indicates a race.
+    try:
+        reply = subprocess.run(cmd, input=payload, capture_output=True, check=True)
+    except subprocess.CalledProcessError as error:
+        lines = (error.stdout or b'').splitlines()
+        match = re.fullmatch(rb'MISSING ([0-9]+)', lines[-1]) if lines else None
+        if error.returncode == 42 and match and int(match[1]) < len(names):
+            raise SourceChanged(f'Source disappeared during hashing: {names[int(match[1])]!r}') from None
+        raise RuntimeError(f'Windows checksum request failed (SSH exit {error.returncode}). Check connectivity and file access.') from None
     lines = reply.stdout.decode('ascii').splitlines()
     result = {}
     for i, (name, line) in enumerate(zip(names, lines, strict=True)):

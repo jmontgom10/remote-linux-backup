@@ -101,11 +101,14 @@ Pairs run sequentially. A fault halts the job without rolling back completed
 pairs. Empty sources, wrong mounts, unverified syncs and overlapping jobs
 are refused. Without an integrity section, sync compares hashes for equal-size files, including edits
 with preserved timestamps. Each host reads the candidate bytes on every run.
-SFTP-only mode streams those bytes over the network. Sync stops before
+SFTP-only mode streams those bytes over the network. By default sync stops before
 deleting more than 5% of files rounded down, minimum one and maximum 100.
 Replacements are archived but do not count against that limit. Inspect
 unexpected destination-only files before verification. Interrupted files
-may transfer again.
+may transfer again. See [deletion review and approval](doc/users-guide.md#review-protected-deletions)
+for the optional `[deletion]` budget and how to approve one reviewed batch.
+After upgrading, run `stop-sync` and `./scripts/install.sh` to refresh the
+worker exit status rules. Scheduling stays disabled.
 
 To restore, stop sync and copy the desired file from current or
 history/<UTC-run-time>/<relative-path> to a separate location for inspection.
