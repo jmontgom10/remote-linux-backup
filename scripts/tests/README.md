@@ -2,12 +2,12 @@
 
 From the checkout on Linux run:
 
-    bash scripts/run_tests.sh
+    ./scripts/run-tests.sh
 
 Run one group or case with a substring filter:
 
-    bash scripts/run_tests.sh -k MoveSafety
-    bash scripts/run_tests.sh -k source_empties
+    ./scripts/run-tests.sh -k MoveSafety
+    ./scripts/run-tests.sh -k source_empties
 
 Use Python 3.11+, bash, rclone, util-linux and systemd-analyze. The runner
 copies scripts and unit templates into a temporary directory and generates
@@ -26,7 +26,6 @@ configuration. Use the runner rather than directly invoking discovery.
 | test_moves.py | Nested folder moves, duplicate content, same-size edits and unsafe paths |
 | test_schedule.py | Calendar examples, defaults, invalid input and customized timer detection |
 
-The old scripts/run-tests.sh command forwards to scripts/run_tests.sh.
 The live adaptive test uses an 88 MiB temporary local copy with simulated
 temperature readings. It needs loopback port 15572 free and takes about
 30 seconds. Run the suite outside active transfers.

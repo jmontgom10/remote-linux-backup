@@ -466,10 +466,10 @@ checkout, private configuration, SSH material, packages and backed-up files.
 
 ### Optional software checks
 
-From the Linux checkout run `./scripts/run_tests.sh`. The original
-`./scripts/run-tests.sh` spelling also works. All tests live in
+From the root of the Linux checkout, run `./scripts/run-tests.sh` to execute
+the full suite. All tests live in
 [the test directory](../scripts/tests/README.md). To run a subset, use
-`./scripts/run_tests.sh -k BackupTests` or `./scripts/run_tests.sh -k AdaptiveTests`.
+`./scripts/run-tests.sh -k BackupTests` or `./scripts/run-tests.sh -k AdaptiveTests`.
 The runner creates a disposable configuration. It uses real local rclone
 transfers and simulated sensors, without starting any systemd jobs.
 The rate test needs loopback port 15572 free. Run it outside active transfers.
