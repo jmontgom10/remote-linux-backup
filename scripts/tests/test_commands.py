@@ -93,8 +93,8 @@ class Commands(TestCase):
         fake = BASE/'scripts/test-start-sync'
         fake.write_text(original.replace('/etc/systemd/system', str(self.bin)))
         self.addCleanup(fake.unlink)
-        (self.bin/'backup.service').write_text(f'WorkingDirectory={BASE}\n')
         for name,mode in [('backup','render'),('backup-audit','render-audit')]:
+            (self.bin/(name+'.service')).write_text(f'WorkingDirectory={BASE}\n')
             timer = subprocess.check_output([sys.executable,'scripts/schedule.py',mode],text=True)
             (self.bin/(name+'.timer')).write_text(timer)
         self.stub('sudo','''echo "$*" >> "$TRACE"
@@ -113,6 +113,7 @@ fi''')
                 self.env['RESULT']=result
                 try:
                     calls = self.invoke(fake.name,*args,success=result=='verified')
+                    self.assertTrue(calls, (args,result,'Expected initialization request'))
                     self.assertIn('systemd-run --unit=backup-initialize --wait',calls[0])
                     self.assertTrue(calls[0].endswith('guard.py initialize'))
                     if result != 'verified':
