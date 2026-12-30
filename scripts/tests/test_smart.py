@@ -60,7 +60,8 @@ class Smart(TestCase):
         first = self.collect(sample())
         row = disk()
         monitor.smart(row,first,1000)
-        self.assertFalse(list(monitor.smart_alerts(row)))
+        self.assertFalse(any('increased' in w for w in monitor.smart_alerts(row)))
+        self.assertEqual(row['warning_c'],50)
         second = self.collect(sample(5,55),first,1600)
         monitor.smart(row,second,1600)
         warnings = list(monitor.smart_alerts(row))
@@ -68,6 +69,18 @@ class Smart(TestCase):
         self.assertTrue(any('55 C' in w for w in warnings))
         replaced = self.collect(sample(9),second,2200,serial='new')
         self.assertFalse(replaced['/media']['last']['increases'])
+
+    def test_t7_rotational_flag_and_spare_decline(self):
+        # The Pi reports ROTA=1 for both physical drives on this USB hub.
+        data = dict(sample(temp=55),driver='sntasmedia',protocol='NVMe',
+                    values={'spare_percent':100})
+        old = self.collect(data)
+        new = self.collect(dict(data,values={'spare_percent':97}),old,1600)
+        row = disk()
+        monitor.smart(row,new,1600)
+        self.assertEqual(row['warning_c'],65)
+        self.assertFalse(any('temperature' in a for a in monitor.smart_alerts(row)))
+        self.assertTrue(any('fell by 3' in a for a in monitor.smart_alerts(row)))
 
     def test_standby_stale_and_remount_never_claim_current_pass(self):
         first = self.collect(sample())

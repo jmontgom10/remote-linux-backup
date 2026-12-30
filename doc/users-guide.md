@@ -515,7 +515,10 @@ change flags a new observation without attributing a cause.
 
 The optional `[dashboard]` temperature settings above are display warnings
 in degrees Celsius (1–100). They default to 50 for rotational drives and
-65 for solid-state drives. They do not change backup safety cutoffs.
+65 for solid-state drives. The T7 uses the SSD threshold even if its USB
+bridge reports a rotational disk. The viewer warns about falling SSD spare
+capacity and increases in error or shutdown counters between samples.
+These alerts do not change backup safety cutoffs.
 For troubleshooting run `journalctl -u backup-smart.service -n 30`.
 Use `bash scripts/install-smart.sh --remove` to remove the collector and
 timer. Uninstall retains the cache, which ages out of the live display.

@@ -156,6 +156,8 @@ def details(s,page,w):
                 field('Last sample',date(detail.get('measured')))
                 field('Last health',{True:'Passed',False:'FAILED',None:'N/A'}[detail.get('passed')])
                 field('Last temp',str(detail['temperature'])+' C' if detail.get('temperature') is not None else 'N/A')
+                if 'warning_c' in d:
+                    field('Warn at',str(d['warning_c'])+' C')
                 for key,count in detail.get('values',{}).items():
                     change = detail.get('increases',{}).get(key)
                     delta = f'  (+{change} since prior sample)' if change else ''

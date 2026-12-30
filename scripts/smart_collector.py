@@ -101,6 +101,10 @@ def collect(tree, allowed, previous, now):
         old = previous.get(mount,{})
         if old.get('tag') != tag:
             old = {}
+        # Some USB bridges expose an NVMe SSD as rotational in lsblk.
+        # Prefer the reported protocol or known NVMe translation driver.
+        if result.get('protocol') == 'NVMe' or result.get('driver') == 'sntasmedia':
+            rotating = False
         row = dict(uuid=uuid,disk=name,tag=tag,rotating=rotating,checked=now,
                    state=result['state'],driver=result.get('driver'),bridge=result.get('bridge'))
         # Retain a dated last sample across sleep, timeouts and reconnects.
@@ -109,7 +113,9 @@ def collect(tree, allowed, previous, now):
             prior = old.get('last',{}).get('values',{})
             deltas = {k:v-prior[k] for k,v in result['values'].items()
                       if k in COUNTERS and k in prior and v>prior[k]}
-            row['last'] = dict(result,measured=now,increases=deltas)
+            spare = result['values'].get('spare_percent')
+            drop = max(0,prior.get('spare_percent',spare)-spare) if spare is not None else 0
+            row['last'] = dict(result,measured=now,increases=deltas,spare_drop=drop)
         elif 'last' in old:
             row['last'] = old['last']
         readings[mount] = row

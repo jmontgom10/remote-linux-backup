@@ -159,7 +159,9 @@ def smart_alerts(d):
         yield f'SMART health warning on {name}. See [2] Storage.'
     if values.get('spare_percent',101) <= values.get('spare_threshold',-1) or values.get('wear_percent',0)>=100:
         yield f'SSD spare capacity or endurance warning on {name}'
-    for key in ('pending','uncorrectable','media_errors'):
+    if detail.get('spare_drop'):
+        yield f"{name} spare capacity fell by {detail['spare_drop']} percentage points"
+    for key in ('reallocated','pending','uncorrectable','media_errors'):
         if values.get(key):
             yield f"{name} {key.replace('_',' ')}: {values[key]}"
     for key,delta in detail.get('increases',{}).items():
