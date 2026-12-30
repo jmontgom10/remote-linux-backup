@@ -57,8 +57,14 @@ The commands use sudo for systemctl. If needed, authenticate with sudo -v first.
 | stop-backup | Stop a copy or verification |
 | start-backup --verify | Compare the full contents of both sides after copying |
 | start-sync --once | Run a single verified mirror pass, leaving the timer unchanged |
-| start-sync | Enable the persistent timer at :00 and :30, including after reboot |
+| start-sync --schedule | Preview the configured calendar and upcoming runs without enabling it |
+| start-sync | Apply the configured calendar and enable the persistent timer across reboots |
 | stop-sync | Disable the timer and stop the active sync |
+
+The optional [schedule section](doc/users-guide.md#choose-a-sync-schedule)
+in `backup.toml` sets one calendar for all enabled pairs. Without it, sync
+defaults to every half hour. Stop sync before editing, preview the new
+schedule and run `start-sync` to apply it. No reinstall is needed.
 
 A missed timer tick can cause immediate execution on activation. A failed
 run does not retry within the job. An enabled timer retries on the next tick.

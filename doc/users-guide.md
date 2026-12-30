@@ -118,6 +118,9 @@ user = 'backup-reader'
 key = '~/.ssh/backup_reader'
 known_hosts = '~/.ssh/known_hosts'
 
+[schedule]
+on_calendar = '*-*-* *:00,30:00'
+
 [storage]
 mount = '/srv/backup'
 uuid = 'replace-with-the-UUID-from-findmnt'
@@ -145,6 +148,7 @@ destination = '/srv/backup/mirrors/photos'
 | `storage.mount` and `storage.uuid` | The exact Linux mount point and filesystem UUID, independent of device letters. |
 | `storage.root` | Dedicated directory below the mount. The service receives write access here. |
 | `monitor.raspberry_pi` | Set true only with functioning Pi sensors. Enables hardware checks and adaptive copy and sync speeds. |
+| `schedule.on_calendar` | Optional systemd calendar shared by all enabled pairs. See [schedule examples](#choose-a-sync-schedule). |
 | `monitor.extra` | Optional array of additional mount and UUID records. Every listed disk becomes mandatory for guarded jobs, even when no files go to it. |
 | `pair.enabled` | Boolean true or false, without quotes. At least one pair must be enabled. |
 | `pair.source` | Absolute Windows folder including drive letter. Use a folder below the drive root. |
@@ -218,6 +222,45 @@ normally. Moves between pairs, swaps between occupied paths and renaming the
 configured source root itself are outside this optimization. True deletions
 still use the normal safety limit and history.
 
+## Choose a sync schedule
+
+The initial copy and verification remain manual. The recurring mirror uses
+one systemd calendar for all enabled pairs. Older configurations without
+`[schedule]` continue to run at minutes 00 and 30 when enabled.
+
+1. Run `stop-sync` before changing a running timer. This also stops an active
+   sync, so let it finish first if you want to avoid interrupting it.
+2. Edit the Linux checkout's `backup.toml`. Add the following section once,
+   for example before the first `[[pair]]`, or edit the existing section.
+
+   ```toml
+   [schedule]
+   on_calendar = '*-*-* 02:00:00'
+   ```
+
+3. Run `start-sync --schedule` to validate the file and see up to five
+   upcoming times without changing the installed timer. Check the time zone
+   and make sure Windows will be awake. If the timer is already enabled,
+   editing the file alone does not replace the active schedule.
+4. When ready, run `start-sync` and check `systemctl list-timers backup.timer`.
+   No reinstall is needed. An invalid expression prevents activation.
+   The timer persists across reboots and may catch up immediately.
+
+| Desired schedule | Value of `on_calendar` |
+| --- | --- |
+| Every 15 minutes | `'*-*-* *:00/15:00'` |
+| Every half hour | `'*-*-* *:00,30:00'` |
+| On the hour | `'hourly'` |
+| Every six hours starting at midnight | `'*-*-* 00/6:00:00'` |
+| Every day at 2 am | `'*-*-* 02:00:00'` |
+| Weekdays at 6:30 pm | `'Mon..Fri 18:30:00'` |
+| Daily at 2 am UTC | `'*-*-* 02:00:00 UTC'` |
+
+These are wall-clock times on the Linux server unless a time zone is given.
+They do not measure elapsed time since the last job finished. Use
+`timedatectl` on the server to check its zone. For purely manual use, keep
+the timer disabled and run `start-sync --once` as needed.
+
 ## Command reference
 
 | Command | When to use it |
@@ -226,7 +269,8 @@ still use the normal safety limit and history.
 | `start-backup --verify` | Start a separate background comparison. A fresh copy or verification clears prior approval for each processed pair. |
 | `stop-backup` | Interrupt the baseline copy or verification. Does not disable the sync timer. |
 | `start-sync --once` | Wait for one real mirror pass, including eligible deletions. Leaves the current timer setting alone. |
-| `start-sync` | Enable the timer now and at boot. A missed run can start immediately. |
+| `start-sync --schedule` | Validate and preview the configured schedule without starting a job. |
+| `start-sync` | Apply the calendar and enable the timer now and at boot. A missed run can start immediately. |
 | `stop-sync` | Disable future runs and stop a running mirror. Does not stop a baseline. |
 | `python3 scripts/backup.py list` | Show enabled pairs after local validation. |
 | `python3 scripts/backup.py ready` | Check the selected verification records. |
@@ -234,7 +278,7 @@ still use the normal safety limit and history.
 
 The four installed commands work from any directory. They use noninteractive
 sudo. If sudo requires a password, run `sudo -v` in your own terminal first.
-The schedule runs at minutes 00 and 30 of each hour in server time. It does
+The timer follows the configured calendar. It does
 not watch files continuously. A long job skips overlapping starts. There is
 no wake-on-LAN or instant retry when a sleeping computer returns.
 

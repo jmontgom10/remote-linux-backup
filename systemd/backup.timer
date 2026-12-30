@@ -1,8 +1,8 @@
 [Unit]
-Description=Mirror Windows every half hour
+Description=Mirror configured backup pairs
 
 [Timer]
-OnCalendar=*-*-* *:00,30:00
+OnCalendar=@CALENDAR@
 Persistent=true
 AccuracySec=1s
 

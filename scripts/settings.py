@@ -10,8 +10,8 @@ CONFIG = BASE / 'backup.toml'
 if not CONFIG.is_file():
     raise SystemExit('Copy backup.example.toml to backup.toml and configure this host first.')
 DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
-if set(DATA) != {'remote','storage','monitor','pair'}:
-    raise SystemExit('Expected [remote], [storage], [monitor] and [[pair]]')
+if set(DATA) - {'schedule'} != {'remote','storage','monitor','pair'}:
+    raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule] and [[pair]]')
 
 # --- 2. Map configuration sections to consumers ---
 # The backup engine checks the primary filesystem before writing. The guard

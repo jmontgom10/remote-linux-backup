@@ -13,7 +13,7 @@ each folder. Only rclone transfers file contents.
 flowchart TD
     B["start-backup"] --> C["baseline service"]
     V["start-backup --verify"] --> D["verify service"]
-    S["start-sync"] --> T["persistent 30-minute timer"]
+    S["start-sync"] --> T["persistent configurable timer"]
     T --> M["sync service"]
     O["start-sync --once"] --> M
     C --> G["guard.py"]
@@ -223,8 +223,15 @@ has no adaptive bandwidth cap, though the service guard still supervises it.
 
 ## Scheduling, recovery and test boundaries
 
-The [timer](../systemd/backup.timer) uses the server's wall clock at
-minutes 00 and 30. Persistence permits a catch-up invocation when activated.
+The [timer](../systemd/backup.timer) is a template. During installation and
+when enabling sync, [schedule.py](../scripts/schedule.py) reads
+`schedule.on_calendar` and checks the expression with the host's
+`systemd-analyze calendar`. Without the section it uses minutes 00 and 30.
+Only a single calendar line is substituted. A changed schedule requires
+an inactive timer. The command checks the installed template, installs the
+rendered timer and reloads systemd before activation. The preview reads
+TOML while `systemctl list-timers` reports the active schedule.
+Persistent timers permit a catch-up invocation when activated.
 An already running service is not started again. A failed job has no
 immediate service restart. A still-enabled timer can try again at its next
 tick. Stop it before investigating repeated failures.

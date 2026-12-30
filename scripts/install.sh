@@ -71,7 +71,7 @@ for unit in backup.service backup-baseline.service backup-verify.service backup.
         if [[ $existing != "/etc/systemd/system/$unit" ]] ||
            ! grep -Fxq "WorkingDirectory=$base" /etc/systemd/system/backup.service ||
            { [[ $unit == *.service ]] && ! grep -Fxq "WorkingDirectory=$base" "$existing"; } ||
-           { [[ $unit == *.timer ]] && ! cmp -s "$existing" "systemd/$unit"; }; then
+           { [[ $unit == *.timer ]] && ! python3 scripts/schedule.py owned "$existing"; }; then
             echo "Refusing to replace unrelated or customized $unit" >&2
             exit 1
         fi
@@ -90,7 +90,8 @@ if [[ ! -d $root ]]; then mkdir -p -m 700 "$root"; fi
 # directory.
 stage=$(mktemp -d)
 trap 'rm -f "$stage"/backup*.service "$stage"/backup.timer; rmdir "$stage"' EXIT
-for file in systemd/*.service systemd/*.timer; do
+python3 scripts/schedule.py render > "$stage/backup.timer"
+for file in systemd/*.service; do
     sed -e "s|@BASE@|$base|g;s|@USER@|$user|g;s|@MOUNT@|$mount|g;s|@ROOT@|$root|g" "$file" > "$stage/${file##*/}"
 done
 systemd-analyze verify "$stage"/*

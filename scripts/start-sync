@@ -6,6 +6,10 @@ set -eu
 # initial copy or verification could be changing its state. The worker repeats
 # the readiness check at execution time.
 cd "$(dirname "$(readlink -f "$0")")/.."
+if [[ $# -gt 1 ]]; then echo 'Usage: start-sync [--once|--schedule]' >&2; exit 2; fi
+if [[ ${1:-} == --schedule ]]; then
+    exec python3 scripts/schedule.py preview
+fi
 if systemctl is-active --quiet backup-baseline.service backup-verify.service backup.service; then
     echo 'Wait for the current job to finish.' >&2
     exit 1
@@ -17,8 +21,28 @@ fi
 # systemctl request and leaves any existing timer setting unchanged.
 python3 scripts/backup.py ready
 case "${1:-}" in
-  '') sudo -n systemctl enable --now backup.timer
+  '')
+      # Read fresh settings on each activation. Refuse a live schedule change
+      # so an outstanding timer cannot fire while replacing its definition.
+      timer=/etc/systemd/system/backup.timer
+      tmp=$(mktemp)
+      trap 'rm -f "$tmp"' EXIT
+      python3 scripts/schedule.py render > "$tmp"
+      if ! cmp -s "$tmp" "$timer"; then
+          if systemctl is-active --quiet backup.timer; then
+              echo 'Run stop-sync before changing the schedule.' >&2
+              exit 1
+          fi
+          grep -Fxq "WorkingDirectory=$PWD" /etc/systemd/system/backup.service
+          python3 scripts/schedule.py owned "$timer" || {
+              echo 'Refusing to overwrite an unrecognized timer.' >&2
+              exit 1
+          }
+          sudo -n install -m644 "$tmp" "$timer"
+          sudo -n systemctl daemon-reload
+      fi
+      sudo -n systemctl enable --now backup.timer
       systemctl list-timers backup.timer ;;
   --once) sudo -n systemctl start backup.service ;;
-  *) echo 'Usage: start-sync [--once]' >&2; exit 2 ;;
+  *) echo 'Usage: start-sync [--once|--schedule]' >&2; exit 2 ;;
 esac

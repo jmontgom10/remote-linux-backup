@@ -1,4 +1,9 @@
 # Copy to backup.toml in the checkout. Use literal strings for Windows paths.
+[schedule]
+# One systemd calendar expression for all enabled pairs, in server time.
+# Other examples: 'hourly', '*-*-* 02:00:00', 'Mon..Fri 18:30:00'
+on_calendar = '*-*-* *:00,30:00'
+
 [remote]
 # Set false for accounts restricted to SFTP without Windows PowerShell.
 track_moves = true
