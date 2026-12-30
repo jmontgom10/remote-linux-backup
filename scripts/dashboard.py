@@ -63,6 +63,16 @@ def schedule_name(expression):
 
 def operation(s):
     a = s['live']
+    retry = s.get('retry')
+    if retry:
+        left = duration(max(0,retry['deadline']-s['now']))
+        return [f" RETRY WAIT   {retry['mode']}   Attempt {retry['attempt']}/3 in {left}",
+                ' Connection interrupted. Completed files remain on disk.',
+                ' Next attempt  '+date(retry['deadline']),
+                ' Hardware monitoring remains active.','']
+    if s.get('hold') and not a:
+        return [' SYNC ON HOLD', ' '+s['hold'], ' Check journalctl -u backup.service',
+                ' After resolving the fault, run stop-sync and then start-sync.','']
     if not a:
         last = max((p for p in s['pairs'] if p.get('last_time')),key=lambda p:p['last_time'],default={})
         recent = next((e for e in s['events'] if e['mode']=='sync' and e['result']=='OK'),{})

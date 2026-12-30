@@ -193,11 +193,11 @@ start-sync
 
 Use `start-sync --once` instead if you want a single real sync without
 enabling timers. Both commands can start large transfers immediately.
-Keep the Windows machine awake and leave the command running. A full check
-reads all source bytes again even with periodic audits configured.
-Watch progress from another terminal with `journalctl -fu backup-initialize`.
-On hosts with a short sudo timeout, refresh credentials and repeat the
-command if activation requires authentication after a long initialization.
+Keep Windows awake. Scheduled startup runs in the background and returns
+when systemd accepts the request. A full check reads all source bytes again
+even with periodic audits configured. Watch `backup-status` or
+`journalctl -fu backup.service`. For `--once`, keep the command running
+and follow initialization with `journalctl -fu backup-initialize`.
 
 Each enabled pair with no verification record gets a non-deleting copy
 followed by a full comparison. Files left by an interrupted copy can be
@@ -212,13 +212,40 @@ different dataset choose a new destination. If the new identity is deliberate
 and both trees already match, run `start-backup --verify` manually after
 reviewing every enabled pair. Do not delete markers to bypass a conflict.
 
-Only after all pairs are ready does `start-sync` enable the schedule.
-The first sync runs on a timer tick, possibly immediately for a missed tick.
-The one-shot variant runs the mirror pass immediately, including eligible
-deletions. Neither scheduled workers nor read-only commands initialize pairs.
+`start-sync` enables the configured timers and immediately queues a job
+if any pair needs a baseline. If the sync timer is already active and idle,
+the same command can trigger a pending baseline without changing the schedule.
+Each tick checks for unfinished copies, including after a reboot. No mirror
+deletions are allowed until all pairs pass verification. Newly verified pairs
+skip their redundant mirror pass on that tick. Other verified pairs can sync.
+Audits skip unverified plans. The one-shot variant waits for verification
+and then runs a mirror pass including eligible deletions without arming timers.
 Use `stop-sync` before adding pairs or changing the schedule and then rerun
 `start-sync`. To interrupt initialization from another terminal, use
 `stop-sync`. Rerun the original command to resume unfinished pairs.
+
+### Automatic recovery
+
+For a recognized connection failure (for example, a refused connection,
+network timeout or connection reset), scheduled sync, automatic initialization,
+manual baseline copy and manual verification can restart up to three times.
+Delays are **1, 5 and 15 minutes** after successive failures. The guard keeps
+checking hardware during the wait. Each retry restarts the worker with fresh
+inventories. Matching completed files can be reused. A partially transferred
+file may start over. The dashboard displays the retry number and countdown.
+
+When connection retries run out, a scheduled job exits with code 78 and a
+future calendar tick can retry. Manual jobs stay stopped. Use `stop-sync`
+to cancel an automatic job and its timers, or `stop-backup` for a manual
+baseline. Neither command schedules a restart. A deliberate stop, a busy
+lock, a blocked deletion, a read-only audit or a manual deletion approval
+never triggers a timed retry.
+
+For a hardware fault, failed verification or other unclassified scheduled
+worker failure, the guard puts synchronization on hold. The timer can still
+be active while the hold prevents transfers. Inspect `backup-status` and
+`journalctl -u backup.service -n 60`. Run `stop-sync`, resolve the cause,
+then run `start-sync` to clear the hold and resume. Do not remove markers.
 
 ### Optional manual copy and verification
 
@@ -382,7 +409,7 @@ the timer disabled and run `start-sync --once` as needed.
 | `start-sync --schedule` | Validate and preview configured calendars without starting a job. |
 | `start-sync --review-deletions` | List unmatched removals for every verified pair without syncing. |
 | `start-sync --approve-deletions TOKEN` | Run one sync for the reviewed pair with timers off. |
-| `start-sync` | Initialize pending pairs, then enable configured timers now and at boot. |
+| `start-sync` | Enable timers now and at boot. Queue a background job for pending baselines. |
 | `stop-sync` | Disable timers and stop automatic initialization, mirror and audit. Manual backups continue. |
 | `python3 scripts/backup.py list` | Show enabled pairs after local validation. |
 | `python3 scripts/backup.py ready` | Check the selected verification records. |

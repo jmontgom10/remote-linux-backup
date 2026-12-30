@@ -252,6 +252,10 @@ def datasets(data, live, mounted):
 
 def warnings(snapshot):
     h = snapshot['health']
+    if snapshot.get('hold'):
+        yield 'SYNC ON HOLD: inspect journalctl -u backup.service before restarting'
+    if snapshot.get('retry'):
+        yield 'Connection failed. Waiting to retry.'
     for d in snapshot['devices']:
         yield from smart_alerts(d)
     for d in snapshot['devices']:
@@ -312,6 +316,9 @@ class Monitor:
             if d['state']=='OK':
                 d['read'],d['write'] = hardware['rates'].get(d['name'],(None,None))
         data = telemetry.read(telemetry.STATE)
+        retry = telemetry.read(telemetry.LIVE.with_name('retry.json'))
+        if retry and not Path('/proc',str(retry.get('pid'))).exists():
+            retry = {}
         live = telemetry.read(telemetry.LIVE)
         if live and not Path('/proc',str(live.get('pid'))).exists():
             live = {}
@@ -323,6 +330,7 @@ class Monitor:
                     break
         snapshot = dict(host=socket.gethostname(),now=time.time(),health={k:v for k,v in hardware.items() if k!='rates'},
                         devices=disks,timers=timers,jobs=jobs,pairs=pairs,live=live,
-                        events=data.get('events',[]))
+                        events=data.get('events',[]),retry=retry,
+                        hold=value(telemetry.STATE.with_name('sync-hold')))
         snapshot['alerts'] = list(warnings(snapshot))
         return snapshot

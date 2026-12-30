@@ -96,9 +96,25 @@ case "${1:-}" in
         guarded_job backup-approval approve "$2"; exit ;;
 esac
 
-# Validate the entire configuration before replacing either installed file.
-# Disarm both first via stop-sync when changing an existing schedule.
+# An already armed schedule can be nudged without reinstalling its timers.
+# Identity conflicts fail before enabling anything or requesting a start.
+plan=0
+python3 scripts/backup.py plan-init || plan=$?
+[[ $plan == 0 || $plan == 10 ]] || exit "$plan"
+queue_baseline() {
+    echo 'Starting pending baselines. Follow with journalctl -fu backup.service'
+    sudo -n systemctl start --no-block backup.service
+}
 if systemctl is-active --quiet backup.timer backup-audit.timer; then
+    if [[ $plan == 10 ]] && systemctl is-active --quiet backup.timer; then
+        grep -Fxq "WorkingDirectory=$PWD" /etc/systemd/system/backup.service || exit 1
+        if [[ -e /var/lib/linux-backup/sync-hold ]]; then
+            echo 'Safety hold: inspect journalctl -u backup.service, then stop-sync and start-sync.' >&2
+            exit 1
+        fi
+        queue_baseline
+        exit
+    fi
     echo 'Run stop-sync before applying schedules.' >&2
     exit 1
 fi
@@ -116,14 +132,16 @@ for unit in backup backup-audit; do
     }
 done
 
-# Validate timers and installation ownership before launching any copy.
-# Never arm the schedule unless all enabled pairs passed verification.
-initialize_pairs
-
 # A previously enabled but stopped audit must not return on reboot when
 # switching back to every-sync mode. Enable only the selected units.
 sudo -n systemctl disable --now backup.timer backup-audit.timer
 sudo -n install -m644 "$tmp"/*.timer /etc/systemd/system/
 sudo -n systemctl daemon-reload
+# An explicit restart after inspection clears a previous scheduled safety
+# hold. The service account owns the state directory created by systemd.
+python3 -c 'from pathlib import Path; Path("/var/lib/linux-backup/sync-hold").unlink(missing_ok=True)'
 sudo -n systemctl enable --now "${timers[@]}"
+if [[ $plan == 10 ]]; then
+    queue_baseline
+fi
 systemctl list-timers "${timers[@]}"

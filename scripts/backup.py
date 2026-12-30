@@ -79,6 +79,12 @@ def needs_initialization(root,src):
             and not (root/'history').is_symlink() and not marker.is_symlink(),
             f'Unsafe destination: {root}')
     if not marker.exists():
+        # Bind partial copies to their original source as well. A subsequent
+        # timer tick must not mix files from a newly configured account.
+        pending = root/'.initializing'
+        require(not pending.is_symlink() and (not pending.exists() or
+                (pending.is_file() and pending.read_text()==identity(src))),
+                f'Unfinished baseline identity mismatch at {root}. Review the configured source.')
         return True
     require(marker.is_file() and marker.read_text()==identity(src),
             f'Verification identity mismatch at {root}. Check the source and account before manual verification.')
@@ -107,6 +113,21 @@ def initialize(selected):
         print('Verifying',root,flush=True)
         run(root,src,'verify')
         ready(root,src)
+
+
+def scheduled(selected):
+    # The caller owns the global run lock. Verify every pending baseline
+    # before authorizing any mirror deletions. A freshly verified tree
+    # already matches Windows, so skip its redundant second transfer.
+    pending = pending_pairs(selected)
+    if pending:
+        initialize(pending)
+    for root,src in selected:
+        ready(root,src)
+    for root,src in selected:
+        if (root,src) not in pending:
+            print('Synchronizing',root,flush=True)
+            run(root,src,'sync')
 
 def require(ok, message):
     if not ok:
@@ -219,6 +240,15 @@ def process_pair(root, src, mode, approval):
         if mode in ('sync','audit','review','approve'):
             ready(root,src)
         else:
+            pending = root/'.initializing'
+            if mode == 'copy':
+                require(not pending.is_symlink(), 'Unsafe initialization marker')
+                if not pending.exists():
+                    with pending.open('x') as stream:
+                        stream.write(identity(src))
+                else:
+                    require(pending.is_file() and pending.read_text()==identity(src),
+                            'Unfinished baseline identity mismatch. Inspect the source before manual verification.')
             verified.unlink(missing_ok=True)
 
         # --- Measure risk before scheduling removals ---
@@ -297,7 +327,13 @@ def process_pair(root, src, mode, approval):
                     telemetry.archive_size(history)
             else:
                 rc('check',src,current,'--download')
-                verified.write_text(identity(src))
+                # Publish the marker atomically. A power failure during
+                # verification must leave a recognizable pending baseline.
+                from tempfile import NamedTemporaryFile
+                with NamedTemporaryFile(mode='w',dir=root,delete=False) as stamp:
+                    stamp.write(identity(src))
+                os.replace(stamp.name,verified)
+                pending.unlink(missing_ok=True)
         print(mode,'completed',flush=True)
 
 # --- 6. Command entry point ---
@@ -307,7 +343,7 @@ def process_pair(root, src, mode, approval):
 def main(mode, token=None):
     os.umask(0o077)
     require(mode in ('copy','verify','sync','audit','ready','list','preview','review','approve',
-                     'plan-init','initialize'),'Invalid mode')
+                     'plan-init','initialize','scheduled','scheduled-audit'),'Invalid mode')
     if mode == 'approve':
         require(token and re.fullmatch(r'[1-9][0-9]*-[a-f0-9]{64}',token),'Invalid approval token')
         pair, approval = token.split('-')
@@ -345,10 +381,16 @@ def main(mode, token=None):
     # A waiting audit gets the next turn even under rapid sync schedules.
     # A sync meeting a running audit skips this tick without queuing work.
     with (ROOT/'.run-lock').open('a') as lock:
-        if mode == 'audit':
+        if mode in ('audit','scheduled-audit'):
             fcntl.flock(lock, fcntl.LOCK_EX)
         else:
             acquire(lock)
+        if mode == 'scheduled':
+            return scheduled(selected)
+        if mode == 'scheduled-audit':
+            if pending_pairs(selected):
+                raise Busy('Waiting for initial verification before auditing')
+            mode = 'audit'
         if mode == 'initialize':
             return initialize(selected)
         if mode == 'approve':

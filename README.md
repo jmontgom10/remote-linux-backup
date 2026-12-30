@@ -49,11 +49,11 @@ systemd-journal group. Pi monitoring additionally requires vcgencmd and
 Run these commands as the installing user. Keep Windows awake during transfers.
 The commands use sudo for systemctl. If needed, authenticate with sudo -v first.
 
-After installation, run `start-sync` for automatic setup. It waits for a
-non-deleting copy and full comparison of each unverified pair before enabling
-the timers. Follow `journalctl -fu backup-initialize` from another terminal.
-Retry the same command after an interruption. Previously verified pairs skip
-initialization. A conflicting source identity requires manual review.
+After installation, `start-sync` arms the schedule and queues pending
+baselines immediately in the background. Follow `journalctl -fu backup.service`.
+Each scheduled run checks for unfinished pairs. No mirror removals can run
+until every enabled pair has passed baseline verification. A conflicting
+source identity requires manual review.
 See [first backup](doc/users-guide.md#run-your-first-backup) for recovery
 and the optional manual copy workflow.
 
@@ -69,7 +69,7 @@ and the optional manual copy workflow.
 | start-sync --once | Initialize pending pairs, then run one mirror pass without enabling timers |
 | start-sync --check-once | Run a read-only SHA-256 audit without enabling timers |
 | start-sync --schedule | Preview the configured calendars without enabling them |
-| start-sync | Initialize pending pairs and enable the configured persistent timers |
+| start-sync | Enable persistent timers and queue unfinished baselines immediately |
 | stop-sync | Disable both timers and stop automatic initialization, sync and audit workers |
 
 With smartmontools installed, [SMART monitoring](doc/users-guide.md#smart-drive-monitoring)
@@ -99,8 +99,9 @@ full_check_calendar = 'Sun *-*-* 02:00:00'
 The audit reports differences in `journalctl -u backup-audit.service`.
 It never repairs files or changes verification markers.
 
-A missed timer tick can cause immediate execution on activation. A failed
-run does not retry within the job. An enabled timer retries on the next tick.
+A missed timer tick can cause immediate execution on activation.
+Recognized connection failures get three retries after 1, 5 and 15 minutes.
+See [automatic recovery](doc/users-guide.md#automatic-recovery) for safety holds.
 Copy and verification never enable scheduling. Stop both jobs before editing
 settings or pulling updates. Reverify after changing source identity or paths.
 

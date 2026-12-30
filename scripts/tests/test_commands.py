@@ -91,7 +91,8 @@ class Commands(TestCase):
         script = BASE/'scripts/start-sync'
         original = script.read_text()
         fake = BASE/'scripts/test-start-sync'
-        fake.write_text(original.replace('/etc/systemd/system', str(self.bin)))
+        fake.write_text(original.replace('/etc/systemd/system', str(self.bin))
+                        .replace('/var/lib/linux-backup', str(self.bin)))
         self.addCleanup(fake.unlink)
         for name,mode in [('backup','render'),('backup-audit','render-audit')]:
             (self.bin/(name+'.service')).write_text(f'WorkingDirectory={BASE}\n')
@@ -108,25 +109,33 @@ fi''')
         dest = ROOT/'notes'
         self.env.update(DEST=str(dest),MARKER=json.dumps(['desktop.example.org','backup-reader','desk:/D:/Test/notes']))
         self.stub('systemctl','case "$1" in show) echo 0;; list-timers) exit 0;; *) exit 1;; esac')
-        for args in ([],['--once']):
-            for result in ('failed','no-marker','verified'):
-                self.env['RESULT']=result
-                try:
-                    calls = self.invoke(fake.name,*args,success=result=='verified')
-                    self.assertTrue(calls, (args,result,'Expected initialization request'))
-                    self.assertIn('systemd-run --unit=backup-initialize --wait',calls[0])
-                    self.assertTrue(calls[0].endswith('guard.py initialize'))
-                    if result != 'verified':
-                        self.assertEqual(len(calls),1)
-                    elif args:
-                        self.assertEqual(calls[1:],['-n systemctl start backup.service'])
-                    else:
-                        self.assertEqual(calls[-1],'-n systemctl enable --now backup.timer')
-                finally:
-                    if dest.exists():
-                        (dest/'.verified').unlink(missing_ok=True)
-                        (dest/'current').rmdir()
-                        dest.rmdir()
+        # Persistent startup arms the timer before queueing a pending job.
+        # One-shot mode must still remain synchronous and never arm a timer.
+        hold = self.bin/'sync-hold'
+        hold.write_text('old fault')
+        calls = self.invoke(fake.name)
+        self.assertFalse(hold.exists())
+        self.assertEqual(calls[-2:],['-n systemctl enable --now backup.timer',
+                                    '-n systemctl start --no-block backup.service'])
+        for result in ('failed','no-marker','verified'):
+            self.env['RESULT']=result
+            try:
+                calls = self.invoke(fake.name,'--once',success=result=='verified')
+                self.assertIn('systemd-run --unit=backup-initialize --wait',calls[0])
+                self.assertTrue(calls[0].endswith('guard.py initialize'))
+                if result != 'verified':
+                    self.assertEqual(len(calls),1)
+                else:
+                    self.assertEqual(calls[1:],['-n systemctl start backup.service'])
+            finally:
+                if dest.exists():
+                    (dest/'.verified').unlink(missing_ok=True)
+                    (dest/'current').rmdir()
+                    dest.rmdir()
+        self.stub('systemctl','case "$1" in show) echo inactive;; is-active) [[ $3 == backup.timer ]];; *) exit 1;; esac')
+        self.assertEqual(self.invoke(fake.name),['-n systemctl start --no-block backup.service'])
+        hold.write_text('new fault')
+        self.assertEqual(self.invoke(fake.name,success=False),[])
 
     def test_verified_once_does_not_change_timer(self):
         # Use the runner's private checkout only. This test must never write

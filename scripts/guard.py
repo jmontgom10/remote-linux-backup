@@ -1,13 +1,14 @@
 #!/usr/bin/python3
-"""One guarded baseline copy. systemd stops the whole cgroup on failure."""
+"""Guard a backup job and supervise bounded retries of connection failures."""
 import sys, os, re, selectors, subprocess, time
 from pathlib import Path
-from settings import PI, DEVICES
+from settings import PI, DEVICES, CONFIG
+import telemetry
 
 # --- 1. Convert a fault into a service failure ---
 # This supervisor runs for copy, verification and sync. FAILED means the guard
 # exits unsuccessfully. systemd then stops remaining processes in the unit.
-# Resuming requires a new invocation.
+# Hardware faults always end this invocation, including while waiting to retry.
 def check(ok, reason):
     if not ok:
         raise SystemExit('FAILED guard: ' + reason)
@@ -60,7 +61,39 @@ fault = re.compile(r'under.?voltage|over.?current|usb .*disconnect|reset .*usb|I
 # Follow new kernel messages only. Register both output pipes with one selector
 # so a quiet transfer cannot prevent us from noticing a device fault. Save the
 # original mount fingerprint before launching backup.py.
-def guard():
+RETRY_DELAYS = (60,300,900)
+HOLD = Path('/var/lib/linux-backup/sync-hold')
+WAIT = Path('/run/linux-backup/retry.json')
+TRANSPORT = re.compile(r'connection (?:refused|reset by peer|timed out)|no route to host|'
+                       r'network is unreachable|i/o timeout|temporary failure in name resolution|'
+                       r'broken pipe|connection lost|dial tcp.*no such host',re.I)
+PERMANENT = re.compile(r'permission denied|authentication failed|host key|no space left|'
+                       r'input/output error|read-only file system|checksum mismatch|corrupted on transfer',re.I)
+FATAL = re.compile(r'^(ERROR|CRITICAL|FATAL|PANIC)\s*[: ]|Errors:\s+[1-9]')
+
+
+def timer_active(name):
+    return subprocess.run(['systemctl','is-active','--quiet',name],timeout=5).returncode==0
+
+
+def worker_args(args):
+    # Manual, read-only, and approval commands keep their original gates.
+    # A timer stays active while its oneshot is running, even over reboot.
+    if args == ['sync'] and timer_active('backup.timer'):
+        return ['scheduled']
+    if args == ['audit'] and timer_active('backup-audit.timer'):
+        return ['scheduled-audit']
+    return args
+
+
+def retry_delay(mode,status,network,attempt):
+    if (mode in ('scheduled','copy','verify','initialize') and status == 1
+            and network and attempt < len(RETRY_DELAYS)):
+        return RETRY_DELAYS[attempt]
+    return None
+
+
+def guard(args):
     sel = selectors.DefaultSelector()
     kernel = subprocess.Popen(['journalctl','-k','-f','-n','0','-o','cat','--no-pager'],
                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -69,10 +102,18 @@ def guard():
     sensors(True)
     check(kernel.poll() is None,'kernel monitor unavailable')
     os.environ['RCLONE_LOW_LEVEL_RETRIES']='1'
-    args = sys.argv[1:] or ['copy']
-    job = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),*args],
-                           stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    sel.register(job.stdout,selectors.EVENT_READ,'copy')
+    config = CONFIG.read_bytes()
+    def launch():
+        check(CONFIG.read_bytes()==config,'Configuration changed during retry')
+        check(kernel.poll() is None,'kernel monitor unavailable')
+        process = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),*args],
+                                   stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        sel.register(process.stdout,selectors.EVENT_READ,'copy')
+        return process
+    job = launch()
+    attempt = 0
+    retry_at = None
+    network = permanent = False
 
     # --- 5. Reassemble complete lines ---
     # A pipe read can split a word or return several messages at once. Keep
@@ -94,7 +135,14 @@ def guard():
                     check(not fault.search(line),line)
                 else:
                     print(line,flush=True)
-                    check(not re.search(r'^(ERROR|CRITICAL|FATAL|PANIC)\s*[: ]|Errors:\s+[1-9]',line),line)
+                    # Only a specific transport diagnostic followed by a
+                    # failed worker permits a retry. A concurrent disk or
+                    # authentication error always takes precedence.
+                    permanent |= bool(PERMANENT.search(line))
+                    transient = bool(TRANSPORT.search(line))
+                    network |= transient
+                    if FATAL.search(line) and not (transient or (network and 'Errors:' in line)):
+                        check(False,line)
 
             # --- 6. Confirm completion ---
             # Only the worker may close its pipe normally. Wait for its exit
@@ -102,8 +150,24 @@ def guard():
             # subscription.
             if not block:
                 status = job.wait()
+                sel.unregister(job.stdout)
+                job.stdout.close()
                 sensors(True)
                 check(devices()==original,'USB devices changed')
+                delay = retry_delay(args[0],status,network and not permanent,attempt)
+                if delay is not None:
+                    # Leave no transfer running during backoff. Keep this
+                    # service and its kernel monitor alive so stop-sync or
+                    # stop-backup cancels the wait just like a live copy.
+                    attempt += 1
+                    retry_at = time.monotonic()+delay
+                    print(f'RETRY {attempt}/{len(RETRY_DELAYS)} in {delay}s: connection failed',flush=True)
+                    telemetry.save(WAIT,dict(pid=os.getpid(),mode=args[0],attempt=attempt,
+                                             deadline=time.time()+delay))
+                    continue
+                if network and not permanent and status==1 and args[0]=='scheduled':
+                    print('Connection retries exhausted. The next scheduled tick may try again.',flush=True)
+                    status = 78
                 kernel.terminate()
                 # Preserve the worker's specific outcome for systemd. Never
                 # turn a failed hardware check into a routine missed tick.
@@ -113,6 +177,17 @@ def guard():
         # every three seconds but log normal readings only every thirty seconds.
         # A failed check stops the job regardless of the reporting interval.
         now = time.monotonic()
+        if retry_at is not None and now >= retry_at:
+            sensors(True)
+            check(devices()==original,'USB devices changed during retry')
+            if args[0]=='scheduled':
+                check(timer_active('backup.timer'),'Schedule stopped during retry')
+            print(f'Restarting {args[0]} after connection failure',flush=True)
+            pending['copy'] = b''
+            network = permanent = False
+            retry_at = None
+            WAIT.unlink(missing_ok=True)
+            job = launch()
         if now >= poll:
             sensors(now>=report)
             check(devices()==original,'USB devices changed')
@@ -120,8 +195,31 @@ def guard():
             if now>=report:
                 report += 30
 
+def supervise(args):
+    # Persist a safety hold across timer ticks and reboots. Only an
+    # explicit stop-sync / start-sync cycle clears it after inspection.
+    scheduled = args[0]=='scheduled'
+    if scheduled and HOLD.exists():
+        print('BLOCKED scheduled sync: inspect the last failure, then run stop-sync and start-sync.',flush=True)
+        return 77
+    try:
+        status = guard(args)
+    except (SystemExit,OSError,subprocess.SubprocessError,ValueError) as error:
+        if scheduled:
+            HOLD.write_text(str(error)[:240])
+            print('Scheduled sync held until explicit restart.',flush=True)
+        raise
+    finally:
+        if telemetry.read(WAIT).get('pid')==os.getpid():
+            WAIT.unlink(missing_ok=True)
+    if scheduled and status not in (0,75,76,77,78):
+        HOLD.write_text(f'Worker exited {status}. Inspect journalctl -u backup.service')
+        print('Scheduled sync held until explicit restart.',flush=True)
+    return status
+
+
 if __name__=='__main__':
     try:
-        sys.exit(guard())
+        sys.exit(supervise(worker_args(sys.argv[1:] or ['copy'])))
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         sys.exit(f'FAILED guard: {error}')

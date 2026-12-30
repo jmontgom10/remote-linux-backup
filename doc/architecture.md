@@ -52,15 +52,16 @@ the previous sample dated. Stale data cannot report a current pass.
 flowchart TD
     B["start-backup"] --> C["baseline service"]
     V["start-backup --verify"] --> D["verify service"]
-    S["start-sync"] --> I["Check all identities and initialize pending pairs"]
-    I -->|all verified, scheduled| T["persistent configurable timer"]
+    S["start-sync"] --> I["Check all identities"]
+    I -->|scheduled| T["persistent configurable timer"]
+    I -->|unfinished scheduled baseline| M
     T --> M["sync service"]
-    I -->|all verified, periodic mode| AT["backup-audit.timer"]
+    I -->|periodic mode| AT["backup-audit.timer"]
     AT --> AU["backup-audit.service"]
     AU --> G
     O["start-sync --once"] --> I
     I -->|all verified, once| M
-    I -->|pending| G
+    I -->|pending one-shot| G
     C --> G["guard.py"]
     D --> G
     M --> G
@@ -152,12 +153,14 @@ helpers in the source.
 ### What each mode changes
 
 The shell runs `plan-init` before scheduled activation or a one-shot sync.
-Exit 10 requests a transient `backup-initialize.service` under the backup
-account with the hardware guard. Other errors abort startup. The worker
-takes the run lock, checks every identity again and completes copy and
-verification sequentially per pending pair. The shell waits for success
-and rechecks readiness before proceeding. A failure leaves completed
-markers intact. Timer-triggered workers always require existing verification.
+Exit 10 identifies unfinished pairs. One-shot mode waits for a transient
+`backup-initialize.service` and rechecks readiness. Persistent startup arms
+the timers first and queues the existing sync service without waiting.
+The guard checks the active timer to select scheduled mode. Under the run
+lock each scheduled invocation checks every identity and initializes pending
+pairs. A new `.initializing` record binds interrupted copies to their source.
+Successful comparison atomically publishes `.verified` and removes the pending
+record. The scheduled worker checks all markers before any mirror operation.
 
 | Mode | Operation and effect |
 | --- | --- |
@@ -165,6 +168,8 @@ markers intact. Timer-triggered workers always require existing verification.
 | `ready` | Also check each verification marker. Neither mode checks Windows connectivity. |
 | `plan-init` | Check every identity and list missing markers without transferring files. |
 | `initialize` | Copy and fully verify only unverified pairs, without a deletion pass. |
+| `scheduled` | Initialize pending pairs, then sync already established pairs. |
+| `scheduled-audit` | Defer a read-only audit when any pair has an unfinished baseline. |
 | `preview` | Acquire the run lock and simulate `copy --dry-run`. No data transfer, sync deletion plan or verification. |
 | `copy` | Clear prior verification for the pair. Add or replace files, archive displaced versions and retain destination-only files. |
 | `verify` | Clear prior verification and run `check --download` against both sides. Write a new marker only on success. It can create missing container directories but never repairs contents. |
@@ -329,9 +334,14 @@ an inactive timer. The command checks the installed template, installs the
 rendered timer and reloads systemd before activation. The preview reads
 TOML while `systemctl list-timers` reports the active schedule.
 Persistent timers permit a catch-up invocation when activated.
-An already running service is not started again. A failed job has no
-immediate service restart. A still-enabled timer can try again at its next
-tick. Stop it before investigating repeated failures.
+Systemd coalesces starts of the same active oneshot. The guard keeps its
+kernel monitor alive during 60, 300 and 900 second backoffs. It requires a
+recognized network error and worker exit 1. Before relaunch it checks the
+configuration, timer, devices and sensors. The worker reacquires the run
+lock and performs fresh validation. Exhausted scheduled network retries
+return 78. Hard scheduled failures create `/var/lib/linux-backup/sync-hold`.
+Subsequent ticks return 77 until an explicit schedule restart clears it.
+The temporary countdown lives in `/run/linux-backup/retry.json`.
 
 [The recovery test](../scripts/tests/test_backup.py) exercises real local rclone
 operations in a temporary tree. [Controller tests](../scripts/tests/test_adaptive.py)

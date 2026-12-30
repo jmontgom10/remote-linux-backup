@@ -23,6 +23,7 @@ configuration. Use the runner rather than directly invoking discovery.
 | test_dashboard.py | Terminal geometry, stale readings, device identity, cache and event retention, rclone telemetry and CLI snapshots |
 | test_smart.py | Device enrollment, SAT and Samsung USB drivers, nonzero SMART status, cache freshness, drive replacement, temperature and error warnings |
 | test_initialization.py | Unverified pairs skipped, verified pairs recopied, source identity changes, or unsafe recovery after a failed copy or verification |
+| test_recovery.py | Scheduled initialization, verification gates, source binding, bounded connection retries, cancellation and safety holds |
 | test_integrity.py | Calendar independence, legacy defaults, deferred hashing and read-only mismatch reporting |
 | test_reconcile.py | Late source changes, restricted deletion lists and hash-based replacements |
 | test_adaptive.py | Cooldown, rising thresholds, live rate control and SHA-256 validation |
