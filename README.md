@@ -49,6 +49,14 @@ systemd-journal group. Pi monitoring additionally requires vcgencmd and
 Run these commands as the installing user. Keep Windows awake during transfers.
 The commands use sudo for systemctl. If needed, authenticate with sudo -v first.
 
+After installation, run `start-sync` for automatic setup. It waits for a
+non-deleting copy and full comparison of each unverified pair before enabling
+the timers. Follow `journalctl -fu backup-initialize` from another terminal.
+Retry the same command after an interruption. Previously verified pairs skip
+initialization. A conflicting source identity requires manual review.
+See [first backup](doc/users-guide.md#run-your-first-backup) for recovery
+and the optional manual copy workflow.
+
 | Command | Effect |
 | --- | --- |
 | python3 scripts/backup.py list | Show enabled sources and destinations |
@@ -56,11 +64,11 @@ The commands use sudo for systemctl. If needed, authenticate with sudo -v first.
 | start-backup | Start or resume a background copy without removing destination-only files |
 | stop-backup | Stop a copy or verification |
 | start-backup --verify | Compare the full contents of both sides after copying |
-| start-sync --once | Run a single verified mirror pass, leaving the timer unchanged |
+| start-sync --once | Initialize pending pairs, then run one mirror pass without enabling timers |
 | start-sync --check-once | Run a read-only SHA-256 audit without enabling timers |
 | start-sync --schedule | Preview the configured calendars without enabling them |
-| start-sync | Apply and enable the configured persistent timers |
-| stop-sync | Disable both timers and stop sync and audit workers |
+| start-sync | Initialize pending pairs and enable the configured persistent timers |
+| stop-sync | Disable both timers and stop automatic initialization, sync and audit workers |
 
 The optional [schedule section](doc/users-guide.md#choose-a-sync-schedule)
 in `backup.toml` sets one calendar for all enabled pairs. Without it, sync

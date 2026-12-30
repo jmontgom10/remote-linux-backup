@@ -6,5 +6,8 @@ set -eu
 # first, including at reboot, then ask systemd to stop the worker. Changes
 # already made by a partial pass are not rolled back.
 sudo -n systemctl disable --now backup.timer backup-audit.timer
+if systemctl is-active --quiet backup-initialize.service; then
+    sudo -n systemctl stop backup-initialize.service
+fi
 sudo -n systemctl stop backup.service backup-audit.service
 echo 'Sync and audit stopped. Both timers disabled.'

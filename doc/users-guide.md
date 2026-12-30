@@ -182,6 +182,48 @@ remote access. It does not verify file contents or forecast mirror deletions.
 
 ## Run your first backup
 
+### Automatic setup
+
+After installation, inspect the enabled folders and choose a startup command.
+
+```bash
+python3 scripts/backup.py list
+start-sync
+```
+
+Use `start-sync --once` instead if you want a single real sync without
+enabling timers. Both commands can start large transfers immediately.
+Keep the Windows machine awake and leave the command running. A full check
+reads all source bytes again even with periodic audits configured.
+Watch progress from another terminal with `journalctl -fu backup-initialize`.
+On hosts with a short sudo timeout, refresh credentials and repeat the
+command if activation requires authentication after a long initialization.
+
+Each enabled pair with no verification record gets a non-deleting copy
+followed by a full comparison. Files left by an interrupted copy can be
+reused. Copy can replace same-path files and archive their old versions.
+Check that an existing unverified folder belongs to your chosen source.
+Destination-only files remain in place and prevent verification. Resolve
+any differences before retrying. Already verified pairs skip both steps.
+
+If a saved identity conflicts with the configured host, account or source,
+startup stops before copying any pair. Check the configuration. For a
+different dataset choose a new destination. If the new identity is deliberate
+and both trees already match, run `start-backup --verify` manually after
+reviewing every enabled pair. Do not delete markers to bypass a conflict.
+
+Only after all pairs are ready does `start-sync` enable the schedule.
+The first sync runs on a timer tick, possibly immediately for a missed tick.
+The one-shot variant runs the mirror pass immediately, including eligible
+deletions. Neither scheduled workers nor read-only commands initialize pairs.
+Use `stop-sync` before adding pairs or changing the schedule and then rerun
+`start-sync`. To interrupt initialization from another terminal, use
+`stop-sync`. Rerun the original command to resume unfinished pairs.
+
+### Optional manual copy and verification
+
+Use this workflow to inspect a baseline before authorizing synchronization.
+
 1. Run `start-backup`. It queues a background copy and returns immediately.
    Watch `journalctl -fu backup-baseline`. Press Ctrl+C to leave the log
    viewer without stopping the job. Wait for a successful finish.
@@ -264,7 +306,8 @@ Review both versions and preserve any unique copy before repair. For a hidden
 edit, updating the intended Windows file's modification time allows the next
 sync to notice it. Rerun the audit to confirm. An audit does not repair the
 mirror, delete history, stop future timer ticks or establish baseline approval.
-Use `start-backup --verify` for initial approval.
+Automatic initialization performs initial verification. Use
+`start-backup --verify` for an explicit manual comparison.
 
 ## Reorganize files
 
@@ -334,13 +377,13 @@ the timer disabled and run `start-sync --once` as needed.
 | `start-backup` | Start or resume a copy of every enabled pair. No automatic verification or timer activation. |
 | `start-backup --verify` | Start a separate background comparison. A fresh copy or verification clears prior approval for each processed pair. |
 | `stop-backup` | Interrupt the baseline copy or verification. Does not disable the sync timer. |
-| `start-sync --once` | Wait for one real mirror pass, including eligible deletions. Leaves the current timer setting alone. |
+| `start-sync --once` | Initialize pending pairs and wait for one real mirror pass, including eligible deletions. Leaves timers unchanged. |
 | `start-sync --check-once` | Run one read-only audit, leaving both timers unchanged. |
 | `start-sync --schedule` | Validate and preview configured calendars without starting a job. |
 | `start-sync --review-deletions` | List unmatched removals for every verified pair without syncing. |
 | `start-sync --approve-deletions TOKEN` | Run one sync for the reviewed pair with timers off. |
-| `start-sync` | Apply calendars and enable configured timers now and at boot. |
-| `stop-sync` | Disable both timers and stop the mirror and audit. Does not stop a baseline. |
+| `start-sync` | Initialize pending pairs, then enable configured timers now and at boot. |
+| `stop-sync` | Disable timers and stop automatic initialization, mirror and audit. Manual backups continue. |
 | `python3 scripts/backup.py list` | Show enabled pairs after local validation. |
 | `python3 scripts/backup.py ready` | Check the selected verification records. |
 | `./scripts/preview.sh` | Dry-run a copy. No source file changes. |

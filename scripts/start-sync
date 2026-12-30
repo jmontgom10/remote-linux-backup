@@ -16,11 +16,52 @@ esac
 
 # Manual requests never arm timers. Both workers independently check the
 # baseline marker again after acquiring their locks.
-if systemctl is-active --quiet backup-baseline.service backup-verify.service backup.service backup-audit.service; then
+workers=(backup-baseline.service backup-verify.service backup.service backup-audit.service backup-initialize.service backup-approval.service)
+# Long-running oneshots can remain "activating" for hours. Do not stop or
+# queue behind a manual copy, even on systems where is-active misses it.
+states=$(systemctl show -p ActiveState --value "${workers[@]}")
+if systemctl is-active --quiet "${workers[@]}" || grep -Eq '^(activating|deactivating|reloading)$' <<< "$states"; then
     echo 'Wait for the current job to finish.' >&2
     exit 1
 fi
-python3 scripts/backup.py ready
+
+# Keep the same sandbox and hardware supervisor for both kinds of transient
+# job. Initialization writes to the journal so a long copy can be monitored
+# from another login. Approval retains its interactive terminal output.
+guarded_job() {
+    local unit=$1 root
+    shift
+    local output=(--pipe)
+    if [[ $unit == backup-initialize ]]; then
+        output=(-p StandardOutput=journal -p StandardError=journal)
+    fi
+    root=$(PYTHONPATH=scripts python3 -c 'from settings import ROOT; print(ROOT)')
+    [[ $root =~ ^/[a-zA-Z0-9_./-]+$ && $EUID != 0 ]] || return 1
+    sudo -n systemd-run --unit="$unit" --wait "${output[@]}" --collect \
+        --uid="$(id -un)" --working-directory="$PWD" -p SupplementaryGroups=systemd-journal \
+        -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
+        -p ProtectHome=read-only -p "ReadWritePaths=$root" -p UMask=0077 \
+        /usr/bin/python3 "$PWD/scripts/guard.py" "$@"
+}
+
+initialize_pairs() {
+    local status=0
+    python3 scripts/backup.py plan-init || status=$?
+    case "$status" in
+        0) return ;;
+        10) ;;
+        *) exit "$status" ;;
+    esac
+    if systemctl is-active --quiet backup.timer backup-audit.timer; then
+        echo 'Run stop-sync before initializing new pairs.' >&2
+        exit 1
+    fi
+    echo 'Waiting for initialization. Follow with journalctl -fu backup-initialize'
+    guarded_job backup-initialize initialize
+    # Re-read the live configuration. A cancelled job or a changed pair
+    # must not grant permission to start a mirror or arm the timers.
+    python3 scripts/backup.py ready
+}
 
 # The scheduler treats expected interruptions as handled. Report the
 # original status to manual callers so scripts cannot mistake a skipped
@@ -38,9 +79,10 @@ once() {
     exit "$status"
 }
 case "${1:-}" in
-    --once) once backup.service; exit ;;
-    --check-once) once backup-audit.service; exit ;;
+    --once) initialize_pairs; once backup.service; exit ;;
+    --check-once) python3 scripts/backup.py ready; once backup-audit.service; exit ;;
     --approve-deletions)
+        python3 scripts/backup.py ready
         if systemctl is-active --quiet backup.timer backup-audit.timer ||
            systemctl is-enabled --quiet backup.timer backup-audit.timer; then
             echo 'Run stop-sync before approving deletions.' >&2
@@ -49,13 +91,7 @@ case "${1:-}" in
         # Run exactly one guarded job as the caller in a dedicated cgroup.
         # The token exists only in this invocation. A hardware stop kills
         # remaining children just as it does in the installed service.
-        root=$(PYTHONPATH=scripts python3 -c 'from settings import ROOT; print(ROOT)')
-        [[ $root =~ ^/[a-zA-Z0-9_./-]+$ && $EUID != 0 ]] || exit 1
-        exec sudo -n systemd-run --unit=backup-approval --wait --pipe --collect \
-            --uid="$(id -un)" --working-directory="$PWD" -p SupplementaryGroups=systemd-journal \
-            -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
-            -p ProtectHome=read-only -p "ReadWritePaths=$root" -p UMask=0077 \
-            /usr/bin/python3 "$PWD/scripts/guard.py" approve "$2" ;;
+        guarded_job backup-approval approve "$2"; exit ;;
 esac
 
 # Validate the entire configuration before replacing either installed file.
@@ -77,6 +113,10 @@ for unit in backup backup-audit; do
         exit 1
     }
 done
+
+# Validate timers and installation ownership before launching any copy.
+# Never arm the schedule unless all enabled pairs passed verification.
+initialize_pairs
 
 # A previously enabled but stopped audit must not return on reboot when
 # switching back to every-sync mode. Enable only the selected units.

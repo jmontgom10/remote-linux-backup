@@ -13,12 +13,15 @@ each folder. Only rclone transfers file contents.
 flowchart TD
     B["start-backup"] --> C["baseline service"]
     V["start-backup --verify"] --> D["verify service"]
-    S["start-sync"] --> T["persistent configurable timer"]
+    S["start-sync"] --> I["Check all identities and initialize pending pairs"]
+    I -->|all verified, scheduled| T["persistent configurable timer"]
     T --> M["sync service"]
-    S -->|periodic mode| AT["backup-audit.timer"]
+    I -->|all verified, periodic mode| AT["backup-audit.timer"]
     AT --> AU["backup-audit.service"]
     AU --> G
-    O["start-sync --once"] --> M
+    O["start-sync --once"] --> I
+    I -->|all verified, once| M
+    I -->|pending| G
     C --> G["guard.py"]
     D --> G
     M --> G
@@ -109,10 +112,20 @@ helpers in the source.
 
 ### What each mode changes
 
+The shell runs `plan-init` before scheduled activation or a one-shot sync.
+Exit 10 requests a transient `backup-initialize.service` under the backup
+account with the hardware guard. Other errors abort startup. The worker
+takes the run lock, checks every identity again and completes copy and
+verification sequentially per pending pair. The shell waits for success
+and rechecks readiness before proceeding. A failure leaves completed
+markers intact. Timer-triggered workers always require existing verification.
+
 | Mode | Operation and effect |
 | --- | --- |
 | `list` | Check local mount and configuration, print enabled pairs and exit. |
 | `ready` | Also check each verification marker. Neither mode checks Windows connectivity. |
+| `plan-init` | Check every identity and list missing markers without transferring files. |
+| `initialize` | Copy and fully verify only unverified pairs, without a deletion pass. |
 | `preview` | Acquire the run lock and simulate `copy --dry-run`. No data transfer, sync deletion plan or verification. |
 | `copy` | Clear prior verification for the pair. Add or replace files, archive displaced versions and retain destination-only files. |
 | `verify` | Clear prior verification and run `check --download` against both sides. Write a new marker only on success. It can create missing container directories but never repairs contents. |

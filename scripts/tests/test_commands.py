@@ -64,10 +64,68 @@ class Commands(TestCase):
     def test_schedule_preview_needs_no_verification_or_privileges(self):
         self.assertEqual(self.invoke('start-sync','--schedule'),[])
 
-    def test_unverified_pair_cannot_start_timer_or_once(self):
-        for args in ([],['--once'],['--check-once']):
+    def test_unverified_read_only_operations_never_initialize(self):
+        for args in (['--review-deletions'],['--check-once']):
             with self.subTest(args=args):
                 self.assertEqual(self.invoke('start-sync',*args,success=False),[])
+
+    def test_activating_manual_backup_is_left_alone(self):
+        self.env['STATUS']='activating'
+        for args in ([],['--once']):
+            self.assertEqual(self.invoke('start-sync',*args,success=False),[])
+
+    def test_stop_sync_includes_automatic_initialization_only_when_running(self):
+        self.env['BUSY']='yes'
+        self.assertEqual(self.invoke('stop-sync'),[
+            '-n systemctl disable --now backup.timer backup-audit.timer',
+            '-n systemctl stop backup-initialize.service',
+            '-n systemctl stop backup.service backup-audit.service'])
+
+    def test_initialize_before_once_and_scheduled_activation(self):
+        if os.geteuid() == 0:
+            self.skipTest('The command refuses to create a transient job as root')
+        self.assertEqual(ROOT,BASE/'disk/mirrors')
+        # Redirect installed template checks in a disposable copy only.
+        # All sudo operations are recorded. A successful simulated job
+        # must also produce a real matching marker to pass the final gate.
+        script = BASE/'scripts/start-sync'
+        original = script.read_text()
+        fake = BASE/'scripts/test-start-sync'
+        fake.write_text(original.replace('/etc/systemd/system', str(self.bin)))
+        self.addCleanup(fake.unlink)
+        (self.bin/'backup.service').write_text(f'WorkingDirectory={BASE}\n')
+        for name,mode in [('backup','render'),('backup-audit','render-audit')]:
+            timer = subprocess.check_output([sys.executable,'scripts/schedule.py',mode],text=True)
+            (self.bin/(name+'.timer')).write_text(timer)
+        self.stub('sudo','''echo "$*" >> "$TRACE"
+if [[ $2 == systemd-run ]]; then
+    [[ $RESULT == failed ]] && exit 1
+    if [[ $RESULT == verified ]]; then
+        mkdir -p "$DEST/current"
+        printf %s "$MARKER" > "$DEST/.verified"
+    fi
+fi''')
+        dest = ROOT/'notes'
+        self.env.update(DEST=str(dest),MARKER=json.dumps(['desktop.example.org','backup-reader','desk:/D:/Test/notes']))
+        self.stub('systemctl','case "$1" in show) echo 0;; list-timers) exit 0;; *) exit 1;; esac')
+        for args in ([],['--once']):
+            for result in ('failed','no-marker','verified'):
+                self.env['RESULT']=result
+                try:
+                    calls = self.invoke(fake.name,*args,success=result=='verified')
+                    self.assertIn('systemd-run --unit=backup-initialize --wait',calls[0])
+                    self.assertTrue(calls[0].endswith('guard.py initialize'))
+                    if result != 'verified':
+                        self.assertEqual(len(calls),1)
+                    elif args:
+                        self.assertEqual(calls[1:],['-n systemctl start backup.service'])
+                    else:
+                        self.assertEqual(calls[-1],'-n systemctl enable --now backup.timer')
+                finally:
+                    if dest.exists():
+                        (dest/'.verified').unlink(missing_ok=True)
+                        (dest/'current').rmdir()
+                        dest.rmdir()
 
     def test_verified_once_does_not_change_timer(self):
         # Use the runner's private checkout only. This test must never write

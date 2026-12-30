@@ -68,13 +68,44 @@ def pairs():
 def identity(src):
     return json.dumps([REMOTE['host'],REMOTE['user'],src])
 
-def ready(root,src):
+def needs_initialization(root,src):
+    # Only an absent marker means "new or interrupted". A different host,
+    # account or source might be a configuration mistake. Never erase that
+    # evidence or merge a second source into an established mirror on startup.
     marker = root/'.verified'
     current = root/'current'
     require(root.resolve() == root and not current.is_symlink()
-            and not (root/'history').is_symlink(), 'Unsafe destination')
-    require(marker.is_file() and not marker.is_symlink() and marker.read_text()==identity(src)
-            and current.is_dir(),f'Verify {root} first')
+            and not (root/'history').is_symlink() and not marker.is_symlink(),
+            f'Unsafe destination: {root}')
+    if not marker.exists():
+        return True
+    require(marker.is_file() and marker.read_text()==identity(src),
+            f'Verification identity mismatch at {root}. Check the source and account before manual verification.')
+    require(current.is_dir(), f'Verified mirror missing at {root}. Inspect it before manual recovery.')
+    return False
+
+
+def ready(root,src):
+    require(not needs_initialization(root,src),f'Verify {root} first')
+
+
+def pending_pairs(selected):
+    # Materialize the whole plan first. A conflict in the last pair must
+    # stop startup before even the first unverified destination is created.
+    return [(root,src) for root,src in selected if needs_initialization(root,src)]
+
+
+def initialize(selected):
+    # Caller owns the run lock across both phases of every new pair. Reuse
+    # the manual non-deleting copy and full comparison, including their
+    # hardware protection, history and marker rules. Never call sync here.
+    for root,src in pending_pairs(selected):
+        print('Initializing',root,flush=True)
+        root.mkdir(parents=True,exist_ok=True)
+        run(root,src,'copy')
+        print('Verifying',root,flush=True)
+        run(root,src,'verify')
+        ready(root,src)
 
 def require(ok, message):
     if not ok:
@@ -249,7 +280,8 @@ def run(root, src, mode, approval=None):
 # configuration. Disable remote shell commands on Windows.
 def main(mode, token=None):
     os.umask(0o077)
-    require(mode in ('copy','verify','sync','audit','ready','list','preview','review','approve'),'Invalid mode')
+    require(mode in ('copy','verify','sync','audit','ready','list','preview','review','approve',
+                     'plan-init','initialize'),'Invalid mode')
     if mode == 'approve':
         require(token and re.fullmatch(r'[1-9][0-9]*-[a-f0-9]{64}',token),'Invalid approval token')
         pair, approval = token.split('-')
@@ -273,6 +305,13 @@ def main(mode, token=None):
         print(src,'->',root,flush=True)
         if mode in ('ready','sync','audit','review','approve'):
             ready(root,src)
+    if mode == 'plan-init':
+        # Only this explicit result requests startup of the guarded service.
+        # Configuration, mount and identity errors never trigger a copy.
+        pending = pending_pairs(selected)
+        for root,_ in pending:
+            print('Needs copy and verification:',root,flush=True)
+        sys.exit(10 if pending else 0)
     if mode in ('list','ready'):
         sys.exit(0)
 
@@ -284,6 +323,8 @@ def main(mode, token=None):
             fcntl.flock(lock, fcntl.LOCK_EX)
         else:
             acquire(lock)
+        if mode == 'initialize':
+            return initialize(selected)
         if mode == 'approve':
             require(int(pair) <= len(selected), 'Unknown pair. Review again.')
             root, src = selected[int(pair)-1]
