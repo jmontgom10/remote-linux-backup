@@ -60,9 +60,9 @@ run does not retry within the job. An enabled timer retries on the next tick.
 Copy and verification never enable scheduling. Stop both jobs before editing
 settings or pulling updates. Reverify after changing source identity or paths.
 
-Use `systemctl status pi-backup-baseline pi-backup-verify pi-backup.service pi-backup.timer`.
+Use `systemctl status backup-baseline backup-verify backup.service backup.timer`.
 A running oneshot shows activating. Look for successful completion in
-`journalctl -u pi-backup-baseline -u pi-backup-verify -u pi-backup.service`.
+`journalctl -u backup-baseline -u backup-verify -u backup.service`.
 On Windows use `.\scripts\status.ps1 -Server user@host -Identity path-to-key`
 or set BACKUP_SERVER and BACKUP_IDENTITY in your session.
 

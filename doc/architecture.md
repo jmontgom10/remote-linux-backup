@@ -36,8 +36,8 @@ remote Windows host and multiple folder pairs.
 
 | Begin here | Next file | Question answered |
 | --- | --- | --- |
-| [start-backup](../scripts/start-backup) | [baseline unit](../systemd/pi-backup-baseline.service) or [verify unit](../systemd/pi-backup-verify.service) | Which mode runs after the shell returns? |
-| [start-sync](../scripts/start-sync) | [timer](../systemd/pi-backup.timer) and [sync unit](../systemd/pi-backup.service) | When can a mirror change or remove files? |
+| [start-backup](../scripts/start-backup) | [baseline unit](../systemd/backup-baseline.service) or [verify unit](../systemd/backup-verify.service) | Which mode runs after the shell returns? |
+| [start-sync](../scripts/start-sync) | [timer](../systemd/backup.timer) and [sync unit](../systemd/backup.service) | When can a mirror change or remove files? |
 | [guard.py](../scripts/guard.py) → `guard()` | [backup.py](../scripts/backup.py) → `__main__` | Who stops a job and who owns its data? |
 | [settings.py](../scripts/settings.py) | [configuration template](../backup.example.toml) | Where do host, mount and source values come from? |
 | `backup.py` → `run()` → `rc()` | [adaptive.py](../scripts/adaptive.py) → `transfer()` | Which operations have a bandwidth limit? |
@@ -206,7 +206,7 @@ has no adaptive bandwidth cap, though the service guard still supervises it.
 
 ## Scheduling, recovery and test boundaries
 
-The [timer](../systemd/pi-backup.timer) uses the server's wall clock at
+The [timer](../systemd/backup.timer) uses the server's wall clock at
 minutes 00 and 30. Persistence permits a catch-up invocation when activated.
 An already running service is not started again. A failed job has no
 immediate service restart. A still-enabled timer can try again at its next

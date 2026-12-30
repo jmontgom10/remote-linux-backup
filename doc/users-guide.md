@@ -173,9 +173,9 @@ remote access. It does not verify file contents or forecast mirror deletions.
 ## Run your first backup
 
 1. Run `start-backup`. It queues a background copy and returns immediately.
-   Watch `journalctl -fu pi-backup-baseline`. Press Ctrl+C to leave the log
+   Watch `journalctl -fu backup-baseline`. Press Ctrl+C to leave the log
    viewer without stopping the job. Wait for a successful finish.
-2. Run `start-backup --verify`. Watch `journalctl -fu pi-backup-verify`
+2. Run `start-backup --verify`. Watch `journalctl -fu backup-verify`
    until the service finishes successfully. This reads both sides in full.
    Budget time for a second read of the Windows dataset. Avoid changing files
    during the check.
@@ -187,7 +187,7 @@ remote access. It does not verify file contents or forecast mirror deletions.
    Delete one disposable source file, leaving at least one other file,
    and repeat the one-time sync. Practice the restore below.
 5. Only when satisfied, run `start-sync` to enable the schedule. Check
-   `systemctl list-timers pi-backup.timer` for the next run. To keep manual
+   `systemctl list-timers backup.timer` for the next run. To keep manual
    control, skip this step.
 
 **What a completed copy means:** Files already matching by size and
@@ -219,9 +219,9 @@ no wake-on-LAN or instant retry when a sleeping computer returns.
 ## Monitor a job
 
 ```bash
-systemctl status pi-backup-baseline pi-backup-verify pi-backup.service pi-backup.timer
-journalctl -u pi-backup-baseline -u pi-backup-verify -u pi-backup.service -n 40 --no-pager
-systemctl is-enabled pi-backup.timer
+systemctl status backup-baseline backup-verify backup.service backup.timer
+journalctl -u backup-baseline -u backup-verify -u backup.service -n 40 --no-pager
+systemctl is-enabled backup.timer
 ```
 
 Read the unit name and most recent timestamps together. A previous failure
@@ -310,6 +310,12 @@ timer can attempt another run at the next tick. A failure on one pair does
 not reverse earlier changes to other pairs.
 
 ## Update or uninstall
+
+**Upgrading from the old `pi-backup` names?** Before pulling the rename, run
+`stop-sync`, `stop-backup` and `./scripts/uninstall.sh` from the old checkout.
+This removes the old units and preserves data and settings. After pulling,
+run `./scripts/install.sh` to install the new names. Skip the two stop
+commands below if you already uninstalled.
 
 Stop both kinds of work before changing the configuration or updating the
 checkout. Save a private copy of `backup.toml` outside the repository first,

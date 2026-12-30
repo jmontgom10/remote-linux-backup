@@ -63,7 +63,22 @@ read -r mount root <<< "$config"
 # Do not replace the command links while an existing job is running. The output
 # directory must already be usable before systemd can grant write access to it
 # inside the service sandbox.
-if systemctl is-active --quiet pi-backup.timer pi-backup.service pi-backup-baseline.service pi-backup-verify.service; then
+# Generic names may belong to another backup tool. Check the unit search
+# path, including vendor units, before installing or disabling anything.
+for unit in backup.service backup-baseline.service backup-verify.service backup.timer; do
+    existing=$(systemctl show -p FragmentPath --value "$unit")
+    if [[ -n $existing ]]; then
+        if [[ $existing != "/etc/systemd/system/$unit" ]] ||
+           ! grep -Fxq "WorkingDirectory=$base" /etc/systemd/system/backup.service ||
+           { [[ $unit == *.service ]] && ! grep -Fxq "WorkingDirectory=$base" "$existing"; } ||
+           { [[ $unit == *.timer ]] && ! cmp -s "$existing" "systemd/$unit"; }; then
+            echo "Refusing to replace unrelated or customized $unit" >&2
+            exit 1
+        fi
+    fi
+done
+
+if systemctl is-active --quiet backup.timer backup.service backup-baseline.service backup-verify.service; then
     echo 'Stop existing backup and sync jobs before installation.'
     exit 1
 fi
@@ -74,7 +89,7 @@ if [[ ! -d $root ]]; then mkdir -p -m 700 "$root"; fi
 # any of them. The EXIT trap removes only generated files and their temporary
 # directory.
 stage=$(mktemp -d)
-trap 'rm -f "$stage"/pi-backup*.service "$stage"/pi-backup.timer; rmdir "$stage"' EXIT
+trap 'rm -f "$stage"/backup*.service "$stage"/backup.timer; rmdir "$stage"' EXIT
 for file in systemd/*.service systemd/*.timer; do
     sed -e "s|@BASE@|$base|g;s|@USER@|$user|g;s|@MOUNT@|$mount|g;s|@ROOT@|$root|g" "$file" > "$stage/${file##*/}"
 done
@@ -104,5 +119,5 @@ if [[ -f $legacy ]] && grep -q 'Enable verified backup schedule' "$legacy"; then
     sudo rm -- "$legacy"
 fi
 sudo systemctl daemon-reload
-sudo systemctl disable --now pi-backup.timer
+sudo systemctl disable --now backup.timer
 echo 'Installed. Scheduling disabled.'

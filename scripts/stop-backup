@@ -5,5 +5,5 @@ set -eu
 # Only copy and verification are targeted. systemd waits for their processes to
 # stop. Completed files remain on disk and the next copy checks them again. Use
 # stop-sync separately for scheduled work.
-sudo -n systemctl stop pi-backup-baseline.service pi-backup-verify.service
+sudo -n systemctl stop backup-baseline.service backup-verify.service
 echo 'Backup and verification stopped.'
