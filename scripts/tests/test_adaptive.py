@@ -67,6 +67,8 @@ class AdaptiveTests(TestCase):
                           '--stats-log-level','NOTICE',str(src),str(dest)], simulate=True)
             self.assertTrue(any(0 < s['bytes'] < s['totalBytes'] for s in samples))
             self.assertTrue(any(s.get('limit')==2*MIB for s in samples))
+            self.assertTrue(any(1.6*MIB < (s.get('measured_bps') or 0) < 2.4*MIB
+                                and s['window_seconds']>0 for s in samples))
             self.assertTrue(any(s['active'][0].get('name') for s in samples))
             with dest.open('rb') as stream:
                 self.assertEqual(hashlib.file_digest(stream,'sha256').digest(), expected)

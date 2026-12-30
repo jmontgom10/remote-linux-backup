@@ -557,6 +557,12 @@ success across pairs shows the oldest of their latest successes, or -- if
 any enabled pair lacks one. SHA-256 refers to the independent audit.
 Per-pair baseline verification times appear on page 3.
 
+Speed on adaptive copies is the measured byte count over the last completed
+controller interval (about ten seconds). Limit is the current cap. The rate
+can briefly exceed the displayed cap when the cap changes or data arrives
+in bursts. Page 4 shows the sampling interval. Other transfers show rclone's
+estimate. Rates use binary bytes per second (1 MiB/s = 1,048,576 bytes/s).
+The first adaptive reading stays blank until a full sample is available.
 Progress and ETA are estimates for the current transfer phase. The largest
 active file appears on the overview. Source hashing may give no intermediate
 counts. Dataset totals reflect the latest inventory, not a continuous scan.

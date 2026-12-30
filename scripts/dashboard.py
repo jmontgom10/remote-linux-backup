@@ -61,14 +61,60 @@ def schedule_name(expression):
             None:'Every sync'}.get(expression,expression)
 
 
-def operation(s):
+def rate(n):
+    # All transfer counters are bytes. Spell out binary units so a displayed
+    # rate cannot be mistaken for megabits per second or decimal MB/s.
+    if n is None:
+        return '--'
+    for unit in ('B/s','KiB/s','MiB/s','GiB/s','TiB/s','PiB/s'):
+        if n < 1024 or unit=='PiB/s':
+            return f'{n:.1f} {unit}'
+        n /= 1024
+
+
+def cells(values,widths,sep=' ',right=()):
+    # Bound each cell independently before combining the columns. No field
+    # can shift its neighbours, even for a long device name or file count.
+    fields = []
+    for i,(value,width) in enumerate(zip(values,widths,strict=True)):
+        text = clip(value,width)
+        fields.append(text.rjust(width) if i in right else text.ljust(width))
+    return sep.join(fields).rstrip()
+
+
+def table(values,widths,right=()):
+    return ' '+cells(values,widths,right=right)
+
+
+def columns(w,*widths):
+    # Allocate the remaining space to one flexible field. The leading
+    # margin plus the single separators consume one cell per column.
+    spare = w-len(widths)-sum(width for width in widths if width is not None)
+    return tuple(spare if width is None else width for width in widths)
+
+
+LABEL_WIDTH = 15
+
+
+def field_rows(label,text,w):
+    # All key/value rows, including continuations, share the same value
+    # origin on both the summary and the scrollable detail pages.
+    span = w-LABEL_WIDTH-2
+    text = str(text) or '--'
+    return [table((label if not i else '',text[i:i+span]),(LABEL_WIDTH,span))
+            for i in range(0,len(text),span)]
+
+
+def operation(s,w=79,expanded=False):
     a = s['live']
+    def field(label,value):
+        return table((label,value),columns(w,LABEL_WIDTH,None))
     retry = s.get('retry')
     if retry:
         left = duration(max(0,retry['deadline']-s['now']))
-        return [f" RETRY WAIT   {retry['mode']}   Attempt {retry['attempt']}/3 in {left}",
+        return [field('RETRY WAIT',f"{retry['mode']} | Attempt {retry['attempt']}/3 in {left}"),
                 ' Connection interrupted. Completed files remain on disk.',
-                ' Next attempt  '+date(retry['deadline']),
+                field('Next attempt',date(retry['deadline'])),
                 ' Hardware monitoring remains active.','']
     if s.get('hold') and not a:
         return [' SYNC ON HOLD', ' '+s['hold'], ' Check journalctl -u backup.service',
@@ -76,26 +122,55 @@ def operation(s):
     if not a:
         last = max((p for p in s['pairs'] if p.get('last_time')),key=lambda p:p['last_time'],default={})
         recent = next((e for e in s['events'] if e['mode']=='sync' and e['result']=='OK'),{})
-        return [' IDLE     '+('Timers armed' if any(t['state']=='active' for t in s['timers'].values()) else 'No active timer'),
-                ' Last file      '+last.get('last_file','--'),
-                ' Transferred    '+date(last.get('last_time'))+'    Size '+size(last.get('last_size')),
-                ' Last sync      '+('   '.join(f'{recent.get(k,0)} {k}' for k in ('added','modified','moved','deleted')) if recent else '--'),
-                ' Local reuse    '+size(recent.get('reused'))+'    |    See [5] for recent events']
+        summary = ' | '.join(f'{recent.get(k,0)} {k}' for k in ('added','modified','moved','deleted'))
+        return [field('IDLE','Timers armed' if any(t['state']=='active' for t in s['timers'].values()) else 'No active timer'),
+                field('Last file',last.get('last_file','--')),
+                field('Transferred',date(last.get('last_time'))+' | Size '+size(last.get('last_size'))),
+                field('Last sync',summary if recent else '--'),
+                field('Local reuse',size(recent.get('reused'))+' | See [5] for recent events')]
+
+    # Fixed label slots and shared group boundaries keep both labels and
+    # values aligned across refreshes. Wider terminals grow the first cell.
+    gap = ' | '
+    metric = (max(map(len,('Speed','Elapsed','Thermal','Limit'))),12)
+    group = sum(metric)+1
+    left = w-1-2*(group+len(gap))
+    first = (LABEL_WIDTH,left-LABEL_WIDTH-1)
+    wide = (LABEL_WIDTH,left+group+len(gap)-LABEL_WIDTH-1)
+    def metrics(label,value,key,reading,key2,reading2):
+        return ' '+gap.join((cells((label,value),first).ljust(left),
+                             cells((key,reading),metric).ljust(group),
+                             cells((key2,reading2),metric)))
+    def progress(label,done,total,key,reading):
+        return ' '+cells((label,bar(done,total)),wide).ljust(sum(wide)+1)+gap+cells((key,reading),metric)
+
     elapsed = duration(s['now']-a.get('start',s['now']))
     title = MODES.get(a['mode'],'WORKING')
     if a['mode']=='audit':
-        return [f" {title:<20} {bar(a.get('compared'),a.get('common'))}    Elapsed {elapsed}",
-                ' Phase       '+a.get('phase','--'),
-                f" Compared    {a.get('compared',0)}/{a.get('common','--')}    Mismatches {a.get('mismatches',0)}",
-                ' Current     '+a.get('checking','--'),' Destination '+a.get('root','--')]
-    active = a.get('active',[])
-    f = max(active,key=lambda x:x.get('size') or 0,default={})
-    more = f' (+{len(active)-1})' if len(active)>1 else ''
-    return [f" {title:<20} {bar(a.get('bytes'),a.get('totalBytes'))}    ETA  {duration(a.get('eta'))}",
-            f" Transferred  {size(a.get('bytes'))}/{size(a.get('totalBytes'))}    Speed {size(a.get('speed'))}/s    Limit {size(a.get('limit'))}/s",
-            f" Files        {a.get('transfers',0)}/{a.get('totalTransfers','--')}    Elapsed {elapsed}    Thermal {a.get('thermal','N/A')}",
-            ' Current'+more+'     '+f.get('name',a.get('phase','--')),
-            f" File         {bar(f.get('bytes'),f.get('size'))}    {size(f.get('bytes'))}/{size(f.get('size'))}"]
+        return [progress(title,a.get('compared'),a.get('common'),'Elapsed',elapsed),
+                field('Phase',a.get('phase','--')),
+                field('Compared',f"{a.get('compared',0)}/{a.get('common','--')} | Mismatches {a.get('mismatches',0)}"),
+                field('Current file',a.get('checking','--')),field('Destination',a.get('root','--'))]
+
+    adaptive = a.get('limit') is not None
+    speed = a.get('measured_bps') if adaptive else a.get('speed')
+    lines = [progress(title,a.get('bytes'),a.get('totalBytes'),'ETA',duration(a.get('eta'))),
+             metrics('Transferred',f"{size(a.get('bytes'))}/{size(a.get('totalBytes'))}",
+                     'Speed',rate(speed),'Limit',rate(a.get('limit'))),
+             metrics('Files',f"{a.get('transfers',0)}/{a.get('totalTransfers','--')}",
+                     'Elapsed',elapsed,'Thermal',a.get('thermal','N/A'))]
+    active = sorted(a.get('active',[]),key=lambda x:x.get('size') or 0,reverse=True)
+    # The summary shows the largest transfer. Page 4 expands the same
+    # rows in place, once for each file, with no second progress list.
+    for f in (active if expanded else active[:1]) or [{}]:
+        label = 'Current file'
+        if not expanded and len(active)>1:
+            label = f'Current (+{len(active)-1})'
+        path = f.get('name') or a.get('phase','--')
+        lines.extend(field_rows(label,path,w) if expanded else [field(label,path)])
+        amount = size(f.get('bytes'))+'/'+size(f.get('size'))
+        lines.append(progress('File',f.get('bytes'),f.get('size'),'Size',amount))
+    return lines
 
 
 def overview(s,w,h):
@@ -103,18 +178,21 @@ def overview(s,w,h):
     temp = cpu['temperature']
     temperature = f'{temp:.1f} C' if temp is not None else 'N/A'
     usb = 'OK' if all(d['state']=='OK' for d in s['devices']) else 'CHECK'
-    sensor = f" Power {cpu['power']} USB {usb}"
+    health_cols = columns(w,5,len(bar(0)),None,5,13,3,8)
     lines = [section('SERVER HEALTH',w),
-             f" CPU   {bar(cpu['cpu'])}   {temperature}    Load {cpu['load'][0]:.2f}   Up {duration(cpu['uptime'])}",
-             f" RAM   {bar(cpu['used'],cpu['ram'])}  {size(cpu['used'])}/{size(cpu['ram'])}"+sensor]
+             table(('CPU',bar(cpu['cpu']),temperature,'Load',f"{cpu['load'][0]:.2f}",'Up',duration(cpu['uptime'])),health_cols),
+             table(('RAM',bar(cpu['used'],cpu['ram']),size(cpu['used'])+'/'+size(cpu['ram']),'Power',cpu['power'],'USB',usb),health_cols)]
     extra = max(0,h-24)
     disk_count = min(len(s['devices']),2+extra//2)
     pair_count = min(len(s['pairs']),2+extra-max(0,disk_count-2))
     def heading(text,items,count,key):
         more = len(items)-count
         return section(text+(f'  +{more} on [{key}]' if more else ''),w)
+    disk_cols = columns(w,7,19,5,5,4,5,5,None)
+    def storage(*values):
+        return table(values,disk_cols,right=(2,3,4,5))
     lines += [heading('STORAGE DEVICES',s['devices'],disk_count,2),
-              ' Device  Model                Size  Free   Use% Temp  SMART  Mountpoint']
+              storage('Device','Model','Size','Free','Use%','Temp','SMART','Mountpoint')]
     for d in s['devices'][:disk_count]:
         pct = f"{d['percent']:.0f}%" if 'percent' in d else '--'
         model = d.get('model') or '--'
@@ -124,25 +202,32 @@ def overview(s,w,h):
             health = d['smart_state']
         if d.get('smart_state')=='PARTIAL' and health!='FAIL':
             health = 'WARN'
-        lines.append(f" {d.get('name','--'):<7.7} {clip(model,19):19} {size(d.get('total')):>5} {size(d.get('free')):>5} {pct:>5} {temp:>4}  {health:5}  {d['mount']}")
+        lines.append(storage(d.get('name','--'),model,size(d.get('total')),size(d.get('free')),
+                             pct,temp,health,d['mount']))
     lines += ['']*(2-disk_count)
+    pair_cols = columns(w,None,7,7,11,9,13)
+    def dataset(*values):
+        return table(values,pair_cols,right=(1,2,3))
     lines += [heading('BACKUP DATASETS',s['pairs'],pair_count,3),
-              ' Source                  Mirror    History      Files    Verified   Status']
+              dataset('Source','Mirror','History','Files','Verified','Status')]
     ordered = sorted(s['pairs'],key=lambda p:(not p['enabled'],p['root']!=s['live'].get('root')))
     for p in ordered[:pair_count]:
         files = f"{p['files']:,}" if 'files' in p else '--'
         verified = 'Yes' if p['verified'] else ('No' if p['enabled'] else '--')
-        lines.append(f" {clip(p['source'],23):23} {size(p.get('size')):>6}     {size(p.get('history')):>6}  {files:>9}    {verified:9}  {p['state']}")
+        lines.append(dataset(p['source'],size(p.get('size')),size(p.get('history')),files,verified,p['state']))
     lines += ['']*(2-pair_count)
-    lines += [section('CURRENT OPERATION',w),*operation(s)]
-    lines.append(section('LAST SUCCESSFUL OPERATIONS -------------- SCHEDULE -------- NEXT RUN',w))
+    lines += [section('CURRENT OPERATION',w),*operation(s,w)]
+    schedule_cols = columns(w,LABEL_WIDTH,22,None,13)
+    prefix = section('LAST SUCCESSFUL OPERATIONS',sum(schedule_cols[:2])+2)
+    lines.append(' '.join((prefix,'SCHEDULE '.ljust(schedule_cols[2],'-'),
+                           'NEXT RUN '.ljust(schedule_cols[3],'-'))))
     for mode,name in [('copy','Backup'),('sync','Sync'),('audit','SHA-256')]:
         stamps = [p['success'].get(mode) for p in s['pairs'] if p['enabled']]
         stamp = min(stamps) if stamps and all(stamps) else None
         timer = s['timers'].get(mode)
         plan = schedule_name(timer['configured']) if timer else 'Manual / initial'
         due = countdown(timer,s['now']) if timer else '--'
-        lines.append(f" {name:<12} {date(stamp):31} {clip(plan,16):16}  {due}")
+        lines.append(table((name,date(stamp),plan,due),schedule_cols))
     return lines
 
 
@@ -150,17 +235,17 @@ def details(s,page,w):
     # Keep long paths and device identifiers available on narrow screens.
     rows = []
     def field(label,text):
-        text = str(text)
-        for i in range(0,len(text),w-17):
-            rows.append(f" {label if i==0 else '':15} "+text[i:i+w-17])
+        rows.extend(field_rows(label,text,w))
     if page==2:
         for d in s['devices']:
             rows.append(section((d.get('model') or 'DISK')+'   '+d['state'],w))
             for key in ('name','mount','fs','bus','uuid','expected'):
                 field(key,d.get(key) or '--')
-            field('Size / used',size(d.get('total'))+' / '+size(d.get('used'))+'   Free '+size(d.get('free')))
+            rows.append(table(('Size / used',size(d.get('total'))+' / '+size(d.get('used')),
+                               'Free',size(d.get('free'))),columns(w,LABEL_WIDTH,17,7,None)))
             detail = d.get('smart_details',{})
-            field('SMART poll',d.get('smart_state','N/A')+'  '+date(d.get('smart_checked')))
+            rows.append(table(('SMART poll',d.get('smart_state','N/A'),date(d.get('smart_checked'))),
+                              columns(w,LABEL_WIDTH,9,None)))
             field('USB / driver',(d.get('bridge') or '--')+' / '+(d.get('driver') or '--'))
             if detail:
                 field('Last sample',date(detail.get('measured')))
@@ -174,17 +259,19 @@ def details(s,page,w):
                     field('SMART metric',f"{key.replace('_',' ')}: {count}{delta}")
                 if detail.get('flags'):
                     field('Status flags',hex(detail['flags']))
-            field('Read / write',size(d.get('read'))+'/s / '+size(d.get('write'))+'/s')
+            rows.append(table(('Read',rate(d.get('read')),'Write',rate(d.get('write'))),
+                              columns(w,LABEL_WIDTH,17,7,None)))
         h = s['health']
         field('CPU MHz',h['mhz'] or 'N/A')
-        field('RX / TX',size(h['rx'])+'/s / '+size(h['tx'])+'/s')
+        rows.append(table(('RX',rate(h['rx']),'TX',rate(h['tx'])),columns(w,LABEL_WIDTH,17,7,None)))
         field('Power flags',hex(h['flags']) if h['flags'] is not None else 'N/A')
     elif page==3:
         for p in s['pairs']:
             rows.append(section(p['state'],w))
             field('Source',p['source'])
             field('Destination',p['root'])
-            field('Mirror',size(p.get('size'))+'   Files '+str(p.get('files','--'))+'   History '+size(p.get('history')))
+            rows.append(table(('Mirror',size(p.get('size')),'Files',p.get('files','--'),'History',size(p.get('history'))),
+                              columns(w,LABEL_WIDTH,12,7,14,8,None)))
             field('Measured',date(p.get('measured')))
             field('Verified',p['verified'] if p['enabled'] else 'Disabled')
             for mode in MODES:
@@ -194,15 +281,18 @@ def details(s,page,w):
             for name in p.get('latest',{}).get('protected',[]):
                 field('Protected',name)
     elif page==4:
-        rows.extend(operation(s))
+        rows.extend(operation(s,w,expanded=True))
+        window = s['live'].get('window_seconds')
+        if window:
+            field('Speed window',f'{window:.1f} s average | Limit is the current cap')
+        elif s['live'].get('speed') is not None and s['live'].get('limit') is None:
+            field('Speed source','rclone estimate')
         field('Destination',s['live'].get('root','--'))
         field('Updated',date(s['live'].get('updated')))
         if 'totalBytes' in s['live'] and s['live']['totalBytes']:
             field('Remaining',size(max(0,s['live']['totalBytes']-(s['live'].get('bytes') or 0))))
         field('Errors',s['live'].get('errors','--'))
-        for f in s['live'].get('active',[]):
-            field('File',f.get('name','--'))
-            field('Progress',bar(f.get('bytes'),f.get('size')))
+
         for name,t in s['timers'].items():
             rows.append(section(name.upper()+'   '+t['state']+' / '+t['enabled'],w))
             field('Configured',t['configured'] or 'Every sync')
@@ -215,7 +305,8 @@ def details(s,page,w):
         for alert in s['alerts']:
             field('Attention',alert)
         for e in s['events']:
-            rows.append(f" {date(e['end'])}  {e['mode']:<8} {e['result']:<12} {duration(e['end']-e['start'])}  {size(e.get('bytes'))}")
+            rows.append(table((date(e['end']),e['mode'],e['result'],duration(e['end']-e['start']),
+                               size(e.get('bytes'))),(20,11,14,11,12)))
             field('Destination',e['root'])
             if e.get('reason'):
                 field('Reason',e['reason'])

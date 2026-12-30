@@ -62,6 +62,51 @@ class Dashboard(TestCase):
         self.assertEqual([d['state'] for d in devices],['WRONG UUID','MISSING'])
         self.assertEqual(devices[0]['model'],'Sample')
 
+    def test_transfer_columns_and_units_stay_fixed(self):
+        for width in (79,119):
+            for count in (1,21523,10**25):
+                data = dict(now=41860,live=dict(mode='copy',start=0,bytes=count,totalBytes=2**35,
+                            transfers=count,totalTransfers=count+1,thermal='HOLD',
+                            speed=5*1024**2,measured_bps=4*1024**2,limit=3*1024**2))
+                rows = dashboard.operation(data,width)
+                self.assertEqual(rows[1].index('Speed'),rows[2].index('Elapsed'))
+                self.assertEqual(rows[1].index('Limit'),rows[2].index('Thermal'))
+                self.assertEqual(rows[1].index('4.0 MiB/s'),rows[2].index('11:37:40'))
+                self.assertEqual(rows[1].index('3.0 MiB/s'),rows[2].index('HOLD'))
+                self.assertEqual(rows[0].index('ETA'),rows[1].index('Limit'))
+                self.assertTrue(all(len(line)<=width for line in rows))
+                self.assertNotIn('5.0 MiB/s',rows[1])
+        self.assertEqual(dashboard.rate(None),'--')
+        self.assertEqual(dashboard.rate(1024),'1.0 KiB/s')
+        self.assertEqual(dashboard.rate(2**30),'1.0 GiB/s')
+
+    def test_page_four_has_one_bar_per_active_file(self):
+        data = self.snapshot()
+        data['live'] = dict(mode='copy',active=[
+            dict(name='largest/'+('x'*100)+'/end.bin',size=100,bytes=78),
+            dict(name='second.bin',size=50,bytes=12)])
+        text = '\n'.join(dashboard.details(data,4,79))
+        for token in ('largest/','end.bin','78%','second.bin','24%'):
+            self.assertEqual(text.count(token),1)
+        self.assertNotIn('Progress',text)
+
+    def test_headers_align_with_variable_length_data(self):
+        data = self.snapshot()
+        data['devices'][0].update(name='unusually-long-device-name',model='x'*150,
+                                  smart=True,smart_state='OK',temperature=26)
+        data['pairs'][0].update(source='x'*120,files=10**18,verified=True,state='HEALTHY')
+        for width in (80,132):
+            rows = dashboard.render(data,width=width)
+            for i,j,a,b in [(6,7,'SMART','PASS'),(10,11,'Verified','Yes'),(10,11,'Status','HEALTHY'),
+                            (19,20,'SCHEDULE','Manual'),(19,20,'NEXT RUN','--')]:
+                column = rows[i].index(a)
+                self.assertTrue(rows[j][column:].startswith(b),rows[j])
+
+    def test_systemd_next_trigger_text_on_pi(self):
+        self.assertEqual(monitor.epoch('Wed 2026-12-30 12:00:00 -12'),1798675200)
+        self.assertEqual(monitor.epoch('@1798675200'),1798675200)
+        self.assertIsNone(monitor.epoch('n/a'))
+
     def test_cached_devices_and_stale_worker(self):
         telemetry.save(telemetry.LIVE,dict(pid=999999999,mode='copy'))
         with patch.object(monitor,'command',return_value=''),patch.object(monitor,'devices',wraps=monitor.devices) as collect:

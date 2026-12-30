@@ -51,7 +51,23 @@ def value(path):
 
 
 def epoch(text):
-    return int(text[1:]) if text.startswith('@') and text[1:].isdigit() else None
+    if text.startswith('@') and text[1:].isdigit():
+        return int(text[1:])
+    # Some systemd releases still format NextElapseUSecRealtime in the
+    # server's local time even with --timestamp=unix. Ignore localized
+    # weekday names and use the server zone for named abbreviations.
+    match = re.search(r'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?: ([+-]\d\d(?:\d\d)?|UTC)| [A-Za-z]+)?$',text)
+    if match:
+        from datetime import datetime
+        try:
+            zone = match[2]
+            if zone:
+                zone = '+0000' if zone=='UTC' else zone.ljust(5,'0')
+                return int(datetime.strptime(match[1]+zone,'%Y-%m-%d %H:%M:%S%z').timestamp())
+            return int(datetime.fromisoformat(match[1]).timestamp())
+        except ValueError:
+            pass
+    return None
 
 
 def services():

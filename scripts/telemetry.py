@@ -170,7 +170,11 @@ def spawn(cmd, **kwargs):
     # controller. No network endpoint is exposed to the dashboard.
     if _active is None:
         return subprocess.Popen(cmd, **kwargs)
-    update(phase='Transfer' if cmd[1] != 'check' else 'Full comparison', active=[])
+    # A sync can launch several rclone processes. Clear the previous
+    # controller sample before the next process reports its own progress.
+    update(phase='Transfer' if cmd[1] != 'check' else 'Full comparison', active=[],
+           measured_bps=None,window_seconds=None,limit=None,thermal='N/A',speed=None,
+           bytes=None,totalBytes=None,eta=None,transfers=0,totalTransfers='--')
     proc = subprocess.Popen([*cmd,'--use-json-log','--log-level','INFO','--stats','2s'],
                             stderr=subprocess.PIPE, **kwargs)
     def drain():

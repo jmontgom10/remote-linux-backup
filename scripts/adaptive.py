@@ -116,8 +116,12 @@ def transfer(cmd, simulate=False):
             # to avoid accumulating RPC latency.
             total = stats['bytes']
             thermal = {'heat':'REDUCE','cool':'INCREASE'}.get(reason,'COOLDOWN' if control.cool else 'HOLD')
-            telemetry.update(limit=rate*MIB,thermal=thermal)
             speed = (total-count)/MIB/(now-previous)
+            # The first poll follows startup almost immediately. Wait for
+            # a complete controller interval before displaying throughput.
+            telemetry.update(limit=rate*MIB,thermal=thermal,
+                             measured_bps=speed*MIB if tick else None,
+                             window_seconds=now-previous if tick else None)
             if tick%3==0 or reason!='hold' or simulate:
                 print(datetime.now(timezone.utc).isoformat(timespec='seconds'),
                       f'CPU={temp:.2f}C limit={rate}MiB/s actual={speed:.2f}MiB/s bytes={total}',
