@@ -141,7 +141,7 @@ later if sync is disabled or failing.
 ### How deletion protection works
 
 ```text
-missing = paths in current minus paths in the source
+missing = old-only paths minus content-verified moves
 limit   = min(100, max(1, floor(number of current files / 20)))
 ```
 
@@ -149,9 +149,26 @@ For 30 existing files the limit is 1. For 200 it is 10. For 10,000 it is
 100. Exceeding the limit rejects the pair before sync. The worker also
 passes `--max-delete` and `--delete-after` to rclone because the source
 can change between inventory and transfer. Same-path replacements do not
-count. A rename may appear as an addition and a deletion. These checks
+count. Unmatched renames can still appear as additions and deletions. These checks
 cannot make a changing source into an atomic snapshot. A failure can leave
 partial progress.
+
+### Local reuse before sync
+
+[moves.py](../scripts/moves.py) groups removed and added paths by common
+sizes. For those candidates only, one separate SSH session runs a fixed
+PowerShell program on Windows with a list of paths on stdin. The Pi hashes
+its local candidates. A queue for each size and SHA-256 digest pairs old
+and new names one to one, including duplicate files. rclone itself still
+uses SFTP with shell commands disabled. Both connections use the configured
+identity and known hosts. An unreadable candidate or malformed reply aborts
+the plan. Hashing occurs before the adaptive transfer loop, under the guard.
+
+After the unmatched deletion count passes, Linux renameat2 with
+RENAME_NOREPLACE moves each file within current. The worker restores the
+source modification time for rclone's comparison. A folder operation is a
+series of atomic file renames, not a transaction. A retry inventories the
+resulting tree. rclone handles new and edited data and directory cleanup.
 
 ## Two independent monitoring loops
 

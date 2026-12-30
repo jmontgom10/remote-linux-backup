@@ -1,5 +1,7 @@
 # Copy to backup.toml in the checkout. Use literal strings for Windows paths.
 [remote]
+# Set false for accounts restricted to SFTP without Windows PowerShell.
+track_moves = true
 host = 'desktop.example.org'
 user = 'backup-reader'
 key = '~/.ssh/id_ed25519'

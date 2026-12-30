@@ -9,6 +9,7 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE
+import moves
 
 # --- 1. Build the plan before changing any mirror ---
 # Keep the TOML order so a failure tells the operator which pairs were reached.
@@ -86,10 +87,11 @@ def rc(*args, capture=False):
         '--transfers','2','--checkers','4','--stats','1m','--stats-log-level','NOTICE',
         *args], check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
 
-# Sets contain relative filenames only. They estimate removals before a sync.
-# rclone itself decides which file contents need transferring.
+# Index relative names with size and timestamp. Only move candidates need
+# a content hash. Normal comparisons remain rclone's responsibility.
 def files(path):
-    return {item['Path'] for item in json.loads(rc('lsjson','-R','--files-only',path,capture=True))}
+    listing = rc('lsjson','-R','--files-only',path,capture=True)
+    return {item['Path']: (item['Size'], item['ModTime']) for item in json.loads(listing)}
 
 # --- 4. Prune completed archive generations ---
 # Use the later of the UTC name and the directory modification time. A copied
@@ -136,7 +138,7 @@ def run(root, src, mode):
         history.mkdir(exist_ok=True)
         existing = files(current)
         limit = min(100,max(1,len(existing)//20))
-        missing = existing - incoming
+        missing = existing.keys() - incoming.keys()
         print(mode, len(incoming),'source files,',len(missing),'destination-only',flush=True)
 
         # --- Dispatch the requested operation ---
@@ -147,7 +149,14 @@ def run(root, src, mode):
         archive = history / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S.%fZ')
         options = ['--backup-dir',archive,'--create-empty-src-dirs']
         if mode == 'sync':
-            require(len(missing) <= limit, 'Deletion limit exceeded')
+            # Plan first so a large folder rename does not look like mass
+            # deletion. Refuse the entire plan before moving even one file if
+            # the unmatched originals exceed the existing safety threshold.
+            planned = moves.plan(src, current, incoming, existing)
+            remaining = len(missing) - len(planned)
+            print(len(planned),'matched moves,',remaining,'unmatched deletions',flush=True)
+            require(remaining <= limit, 'Deletion limit exceeded')
+            moves.apply(current, planned)
             rc('sync',src,current,*options,'--delete-after','--max-delete',str(limit))
             expire(history)
         else:

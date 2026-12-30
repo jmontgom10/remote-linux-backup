@@ -11,6 +11,11 @@ copy is still needed for drive failure.
 
 ## Requirements
 
+Sync [recognizes file and folder moves](doc/users-guide.md#reorganize-files)
+within each pair. It compares SHA-256 on both hosts before renaming local
+files. This requires Windows PowerShell over SSH and Linux renameat2.
+For SFTP-only accounts set `track_moves = false` under `[remote]`.
+
 Use a trusted, persistent checkout on a Linux host with systemd, Bash, sudo,
 Python 3.11+, util-linux, OpenSSH tools and rclone with SFTP support. Run
 as the account that owns the backups, not root. The installer can install

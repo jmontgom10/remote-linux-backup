@@ -196,6 +196,28 @@ files. A subsequent full comparison can therefore fail if the Windows
 source changed during an interruption. Inspect those differences before
 making any removal decision.
 
+## Reorganize files
+
+After verifying the baseline, rename files or move folders **within the
+same enabled source pair**. Keep the desktop awake and avoid editing the
+files during sync. Run `start-sync --once` or let the next scheduled sync
+run. Use `journalctl -u backup.service -n 40` to see matched moves, unmatched
+deletions and bytes reused. Copy, verification and preview do not move files.
+
+Move detection defaults to on. The configured account must be able to run
+Windows PowerShell over SSH and the Pi needs Linux renameat2 support. If
+your account is restricted to SFTP, set `track_moves = false` in `[remote]`
+to use ordinary sync and the original deletion limit. A hash command failure
+stops the job instead of silently transferring a large set of files.
+
+Each computer reads matching-size candidates locally. Only paths and hashes
+are exchanged for comparison. This can take time on large disks. An unchanged
+file moved to an unused path is renamed locally, without archiving another
+copy at the old name. Same-size edits with different hashes are transferred
+normally. Moves between pairs, swaps between occupied paths and renaming the
+configured source root itself are outside this optimization. True deletions
+still use the normal safety limit and history.
+
 ## Command reference
 
 | Command | When to use it |
