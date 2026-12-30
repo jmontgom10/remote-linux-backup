@@ -1,13 +1,111 @@
 """Exercise both the temperature policy and the running rclone control loop."""
 import hashlib
 import os
+import signal
+import subprocess
+import sys
 import telemetry
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from adaptive import Controller, MIB, transfer
+from adaptive import Controller, MIB, Verification, transfer, verify
+import backup
+import moves
+import dashboard
+
+
+class VerificationTests(TestCase):
+    def test_work_budget_reduces_immediately_and_recovers_one_step(self):
+        control = Verification()
+        with patch('adaptive.time.monotonic') as clock, patch('adaptive.sensors') as read:
+            for now,temp,duty in [(0,55,65),(1,68,65),(3,68,50),(6,69,35),
+                                  (9,71,20),(12,73,10),(15,55,10),(72,55,10),
+                                  (75,55,20),(78,75,None)]:
+                clock.return_value = now
+                read.return_value = (temp,'ok')
+                if duty is None:
+                    with self.assertRaisesRegex(SystemExit,'75'):
+                        control.sample()
+                else:
+                    control.sample()
+                    self.assertEqual(control.duty,duty)
+
+    def test_local_sha256_rests_inside_a_file_and_across_files(self):
+        with TemporaryDirectory() as folder, patch.object(moves,'PI',True), \
+                patch('adaptive.sensors',return_value=(74,'ok')), \
+                patch('adaptive.time.monotonic') as clock, patch('adaptive.time.sleep') as rest:
+            path = Path(folder)/'blocks'
+            data = b'a' * (512*1024)
+            path.write_bytes(data)
+            digest = moves.batch_digest()
+            # Advance by 30 ms per clock read to exhaust a 50 ms work slice.
+            clock.side_effect = (i*.03 for i in range(100))
+            self.assertEqual(digest(path),hashlib.sha256(data).hexdigest())
+            self.assertTrue(rest.called)
+            path.write_bytes(b'')
+            self.assertEqual(digest(path),hashlib.sha256(b'').hexdigest())
+
+    def test_live_comparison_child_resumes_and_preserves_output(self):
+        # Exercise real Linux pause/resume signals on a disposable child.
+        # Its brief delay outlasts the initial warm work slice.
+        send = subprocess.Popen.send_signal
+        with patch('adaptive.sensors',return_value=(74,'ok')), \
+                patch.object(subprocess.Popen,'send_signal',autospec=True,side_effect=send) as signals:
+            text = verify([sys.executable,'-c','import time; time.sleep(.15); print(42)'],capture=True)
+        self.assertEqual(text.strip(),'42')
+        self.assertEqual([c.args[1] for c in signals.call_args_list[:2]],
+                         [signal.SIGSTOP,signal.SIGCONT])
+
+    def test_running_child_is_reaped_on_sensor_failure(self):
+        child = subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'])
+        try:
+            with patch('adaptive.telemetry.spawn',return_value=child), \
+                    patch('adaptive.sensors',side_effect=[(60,'ok'),OSError('sensor lost')]), \
+                    patch.object(Verification,'period',.01), \
+                    patch('adaptive.time.monotonic',side_effect=[0,4]):
+                with self.assertRaisesRegex(OSError,'sensor lost'):
+                    verify(['rclone','check'])
+            self.assertIsNotNone(child.poll())
+        finally:
+            child.kill()
+            child.wait()
+
+    def test_real_check_rejects_corruption_and_hot_completion(self):
+        with TemporaryDirectory() as folder, patch.object(backup,'PI',True), \
+                patch('adaptive.sensors',return_value=(68,'ok')) as read:
+            root = Path(folder)
+            src = root/'source'
+            src.mkdir()
+            (src/'file').write_bytes(b'original')
+            backup.run(root,str(src),'copy')
+            marker = root/'.verified'
+            pending = root/'.initializing'
+            mirror = root/'current'/'file'
+            mirror.write_bytes(b'corrupt!')
+            with self.assertRaises(subprocess.CalledProcessError):
+                backup.run(root,str(src),'verify')
+            self.assertFalse(marker.exists())
+            mirror.write_bytes(b'original')
+            read.side_effect = [(68,'ok'),(75,'hot')]
+            with self.assertRaisesRegex(SystemExit,'75'):
+                backup.run(root,str(src),'verify')
+            self.assertFalse(marker.exists())
+            self.assertTrue(pending.exists())
+            read.side_effect = None
+            backup.run(root,str(src),'verify')
+            self.assertTrue(marker.exists())
+            self.assertFalse(pending.exists())
+
+    def test_dashboard_distinguishes_duty_from_progress(self):
+        for mode in ('verify','audit'):
+            live = dict(mode=mode,duty=35,thermal='REDUCE',checks=3,compared=3,common=4)
+            rows = dashboard.operation(dict(live=live,now=0))
+            self.assertIn('75%',rows[0])
+            self.assertIn('35%',rows[1])
+            self.assertIn('REDUCE',rows[1])
+            self.assertEqual(len(rows),5)
 
 
 class AdaptiveTests(TestCase):

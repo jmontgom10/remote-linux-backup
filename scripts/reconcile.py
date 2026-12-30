@@ -68,12 +68,13 @@ def audit(rc, source, current, expected, existing):
         inventory(rc, source, expected)
         raise
     mismatches = []
+    local_digest = moves.batch_digest()
     report = 0
     for index,name in enumerate(names):
         if time.monotonic() >= report:
             telemetry.update(phase='Comparing mirror',compared=index,checking=name,mismatches=len(mismatches))
             report = time.monotonic()+2
-        if moves.digest(moves.checked(current, name)) != hashes[name]:
+        if local_digest(moves.checked(current, name)) != hashes[name]:
             mismatches.append(name)
     inventory(rc, source, expected)
     differences = [
@@ -111,7 +112,8 @@ def reconcile(rc, args, expected, removals):
             candidates.append(name)
     if candidates:
         hashes = source_hashes(rc, source, candidates)
-        changed = [n for n in candidates if hashes[n] != moves.digest(current/n)]
+        local_digest = moves.batch_digest()
+        changed = [n for n in candidates if hashes[n] != local_digest(current/n)]
         if changed:
             print('Content replacements:', len(changed), flush=True)
             with file_list(changed) as paths:

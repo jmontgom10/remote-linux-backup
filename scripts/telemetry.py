@@ -141,6 +141,8 @@ def log_line(line):
     if stats:
         fields = {k:stats.get(k) for k in ('bytes','totalBytes','speed','eta','transfers','totalTransfers','errors')}
         active = stats.get('transferring') or []
+        if 'checks' in stats:
+            fields['checks'] = stats['checks']
         fields['active'] = [{k:f.get(k) for k in ('name','size','bytes','percentage')} for f in active]
         update(**fields)
         return
@@ -172,8 +174,11 @@ def spawn(cmd, **kwargs):
         return subprocess.Popen(cmd, **kwargs)
     # A sync can launch several rclone processes. Clear the previous
     # controller sample before the next process reports its own progress.
-    update(phase='Transfer' if cmd[1] != 'check' else 'Full comparison', active=[],
-           measured_bps=None,window_seconds=None,limit=None,thermal='N/A',speed=None,
+    comparing = '--download' in cmd
+    update(phase='Full comparison' if comparing else 'Transfer', active=[],
+           duty=_active.get('duty') if comparing else None,
+           thermal=_active.get('thermal','N/A') if comparing else 'N/A',
+           measured_bps=None,window_seconds=None,limit=None,speed=None,
            bytes=None,totalBytes=None,eta=None,transfers=0,totalTransfers='--')
     proc = subprocess.Popen([*cmd,'--use-json-log','--log-level','INFO','--stats','2s'],
                             stderr=subprocess.PIPE, **kwargs)

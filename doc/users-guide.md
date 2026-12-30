@@ -147,7 +147,7 @@ destination = '/srv/backup/mirrors/photos'
 | `remote.key` and `remote.known_hosts` | Linux paths to the private key and the file containing the trusted Windows host key. A leading tilde means the service user's home. |
 | `storage.mount` and `storage.uuid` | The exact Linux mount point and filesystem UUID, independent of device letters. |
 | `storage.root` | Dedicated directory below the mount. The service receives write access here. |
-| `monitor.raspberry_pi` | Set true only with functioning Pi sensors. Enables hardware checks and adaptive copy and sync speeds. |
+| `monitor.raspberry_pi` | Set true only with functioning Pi sensors. Enables hardware checks, adaptive transfers and temperature-controlled verification. |
 | `schedule.on_calendar` | Optional systemd calendar shared by all enabled pairs. See [schedule examples](#choose-a-sync-schedule). |
 | `monitor.extra` | Optional array of additional mount and UUID records. Every listed disk becomes mandatory for guarded jobs, even when no files go to it. |
 | `pair.enabled` | Boolean true or false, without quotes. At least one pair must be enabled. |
@@ -282,7 +282,7 @@ files even if modification times match. This can read the entire mirror
 and source during each run. With PowerShell hashing, only digests need to
 travel for unchanged files. With `track_moves = false`, SFTP-only comparisons
 download candidate contents to compute hashes. Budget for that traffic.
-The safety guard remains active, but hashing is outside adaptive throttling.
+The guard stays active. Pi mode paces local hashing and SFTP comparisons.
 
 If the source inventory changes during copying, the job stops before the
 removal pass. Let the source settle and retry. The final pass can remove
@@ -610,8 +610,8 @@ running `.\scripts\status.ps1`. This reads service state and recent logs.
 
 Normal temperature messages appear about every 30 seconds. The guard samples
 more often and stops at 75°C or an active power flag. Copy and sync start at
-up to 5 MiB/s, with adjustments between 1 and 8 MiB/s. Verification can run
-faster. Example reading from the controller:
+up to 5 MiB/s, with adjustments between 1 and 8 MiB/s. A typical transfer
+log entry looks like this.
 
 ```text
 CPU=68.00C limit=4MiB/s actual=4.98MiB/s bytes=52428800 throttled=0x0 USB=ok heat
@@ -620,6 +620,25 @@ CPU=68.00C limit=4MiB/s actual=4.98MiB/s bytes=52428800 throttled=0x0 USB=ok hea
 The last interval averaged 4.98 MiB/s. The next limit is 4 because the CPU
 warmed up. Byte counts are per transfer process. The [control algorithm](architecture.md#two-independent-monitoring-loops)
 explains the thresholds and cooldown.
+
+### Temperature-controlled verification
+
+With `monitor.raspberry_pi = true`, no extra setting is needed. Baseline
+verification still reads both copies in full. Scheduled audits, every-sync
+checks and move detection also pace SHA-256 work performed on the Pi.
+PowerShell hashing on Windows runs independently.
+
+On dashboard pages 1 and 4, **Duty** is the target share of time allowed
+for verification work. At 50% the Pi works for roughly 250 milliseconds,
+then rests for 250 milliseconds. This percentage describes work time,
+not CPU utilization or completion. **Thermal** shows the controller decision.
+Verification starts at up to 65% duty. The controller samples about every
+three seconds, reduces duty as the CPU heats up and waits a full minute
+of cooling before each increase. Look for `Verification CPU=` in the journal.
+
+At 75°C or an active power fault the guard still stops the job. An interrupted
+baseline remains unverified. Leave the safety hold in place while investigating.
+After the fault is resolved, a new verification must complete from the beginning.
 
 ## Restore a file
 

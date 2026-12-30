@@ -133,8 +133,9 @@ destination for an unrelated source.
 
 Pi mode uses adaptive bandwidth for copies and syncs. It starts at up to
 5 MiB/s, adjusts between 1 and 8 MiB/s, and stops at 75 C or on active
-power faults. It uses authenticated loopback RPC on port 15572. Verification
-is not bandwidth limited. Mount checks and kernel error monitoring remain
+power faults. It uses authenticated loopback RPC on port 15572. Pi verification
+and local SHA-256 hashing adapt their work and rest intervals to CPU temperature
+under the same safety cutoff. Mount checks and kernel error monitoring remain
 active without Pi mode.
 
 ## Updates and removal

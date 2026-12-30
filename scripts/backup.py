@@ -142,7 +142,7 @@ def drive(mount=MOUNT, expected=UUID):
     require(expected and actual.strip() == expected, 'Wrong drive')
 
 # --- 3. Choose a transfer engine ---
-# Only live Pi copies and mirrors need the feedback loop. Import it here so
+# Live Pi transfers and comparisons need the feedback loop. Import it here so
 # inventories, dry runs and local tests use a plain subprocess. Capture stdout
 # only for JSON inventories and let stderr reach the service journal.
 def rc(*args, capture=False, inventory=None, removals=None):
@@ -154,6 +154,11 @@ def rc(*args, capture=False, inventory=None, removals=None):
 
 
 def rclone(*args, capture=False):
+    if PI and args[0] in ('check','hashsum') and '--download' in args and '--dry-run' not in args:
+        from adaptive import verify
+        return verify(['rclone','--config','/dev/null','--retries','1',
+                       '--checkers','1','--stats','0' if capture else '1m',
+                       '--stats-log-level','NOTICE',*args], capture=capture)
     if PI and args[0] in ('copy','sync') and str(args[1]).startswith('desk:/') and '--dry-run' not in args:
         from adaptive import transfer
         return transfer(['rclone','--config','/dev/null','--retries','1',
@@ -326,6 +331,7 @@ def process_pair(root, src, mode, approval):
                     telemetry.inventory(existing | incoming)
                     telemetry.archive_size(history)
             else:
+                telemetry.update(common=len(incoming), checks=0)
                 rc('check',src,current,'--download')
                 # Publish the marker atomically. A power failure during
                 # verification must leave a recognizable pending baseline.

@@ -1,4 +1,8 @@
-"""Throttle a single rclone process through authenticated loopback RPC."""
+"""Use one temperature policy for transfer bandwidth and verification work."""
+import hashlib
+import signal
+from contextlib import nullcontext
+from tempfile import TemporaryFile
 import base64, bisect, http.client, json, os, secrets, subprocess, time
 from datetime import datetime, timezone
 from guard import sensors, check
@@ -44,6 +48,94 @@ class Controller:
         else:
             self.cool = None
         return LEVELS[self.index], reason
+
+# Verification includes disk reads and CPU work that a network cap cannot
+# control. Use the same temperature bands and cooldown, with a separate
+# percentage of wall time for work. These percentages are not CPU readings.
+DUTY = (100, 80, 65, 50, 35, 20, 10)
+
+
+class Verification:
+    period = 0.5
+
+    def __init__(self):
+        self.control = Controller()
+        self.sample_at = self.log_at = 0
+        self.started = None
+
+    def sample(self, force=False):
+        now = time.monotonic()
+        if not force and now < self.sample_at:
+            return
+        temp, flags = sensors(False)
+        _, reason = self.control.update(temp, now)
+        self.duty = DUTY[self.control.index]
+        self.sample_at = now + 3
+        state = {'heat':'REDUCE','cool':'INCREASE'}.get(
+            reason, 'COOLDOWN' if self.control.cool is not None else 'HOLD')
+        telemetry.update(duty=self.duty, thermal=state)
+        if now >= self.log_at or reason != 'hold':
+            print(f'Verification CPU={temp:.2f}C duty={self.duty}% {flags} {state}', flush=True)
+            self.log_at = now + 30
+
+    def digest(self, path):
+        # One instance spans the batch. Opening another small file must not
+        # reset either the work budget or the minute of cooling. Check between
+        # blocks too, so a single multi-gigabyte file can slow down mid-read.
+        if self.started is None:
+            telemetry.update(phase='Hashing mirror')
+        result = hashlib.sha256()
+        with path.open('rb') as stream:
+            while True:
+                self.sample()
+                now = time.monotonic()
+                if self.started is None:
+                    self.started = now
+                if now - self.started >= self.period * self.duty / 100:
+                    time.sleep(max(0, self.started + self.period - now))
+                    self.started = time.monotonic()
+                    self.sample()
+                block = stream.read(256 * 1024)
+                if not block:
+                    return result.hexdigest()
+                result.update(block)
+
+
+def verify(cmd, capture=False):
+    # Keep rclone's full byte comparison and exit status. Only pause this
+    # child, never the independent guard or its kernel monitoring. Spool
+    # SFTP-only hash lists so a full stdout pipe cannot stall the child.
+    control = Verification()
+    control.sample()
+    with TemporaryFile(mode='w+t', encoding='utf-8') if capture else nullcontext() as output:
+        proc = telemetry.spawn(cmd, stdout=output)
+        try:
+            while proc.poll() is None:
+                control.sample()
+                work = control.period * control.duty / 100
+                try:
+                    proc.wait(timeout=work)
+                except subprocess.TimeoutExpired:
+                    if control.duty < 100:
+                        proc.send_signal(signal.SIGSTOP)
+                        try:
+                            time.sleep(control.period - work)
+                        finally:
+                            proc.send_signal(signal.SIGCONT)
+            status = telemetry.finish(proc)
+            if status:
+                raise subprocess.CalledProcessError(status, cmd)
+            # A short comparison can finish between samples. Check again
+            # before the caller is allowed to publish its verified marker.
+            control.sample(force=True)
+            if capture:
+                output.seek(0)
+                return output.read()
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                telemetry.finish(proc)
+
 
 # --- 2. Start one controllable rclone child ---
 # The argument list already contains the operation and paths. A fresh random

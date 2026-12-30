@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from settings import REMOTE
+from settings import PI, REMOTE
 
 
 # --- 1. Hash Windows candidates where they live ---
@@ -107,6 +107,15 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def batch_digest():
+    # Share one thermal budget across a pass through the mirror. PowerShell
+    # computes Windows hashes separately and does not consume Pi CPU time.
+    if PI:
+        from adaptive import Verification
+        return Verification().digest
+    return digest
+
+
 # --- 3. Plan without changing the filesystem ---
 # Inventory differences narrow the search to old-only and new-only paths.
 # Size is a cheap filter, never proof of equality. Duplicate content uses a
@@ -133,13 +142,14 @@ def plan(source, current, incoming, existing):
     for n in names:
         targets[incoming[n][0], hashes[n]].append(n)
     moves = []
+    local_digest = batch_digest()
     for name in sorted(old):
         size = existing[name][0]
         if size not in sizes:
             continue
         path = checked(current, name)
         before = stamp(path)
-        candidates = targets.get((size, digest(path)))
+        candidates = targets.get((size, local_digest(path)))
         if before != stamp(path) or before[2] != size:
             raise RuntimeError('Mirror changed while hashing')
         if candidates:

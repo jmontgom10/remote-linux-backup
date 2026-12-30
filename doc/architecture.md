@@ -68,7 +68,7 @@ flowchart TD
     G --> W["backup.py"]
     F["settings.py reads backup.toml"] -.-> G
     F -.-> W
-    W -->|Pi copy or sync| A["adaptive.py"]
+    W -->|Pi transfer or verification| A["adaptive.py"]
     A --> R["rclone"]
     W -->|other operations| R
     R -->|SFTP reads| H["Windows source"]
@@ -250,7 +250,7 @@ its local candidates. A queue for each size and SHA-256 digest pairs old
 and new names one to one, including duplicate files. rclone itself still
 uses SFTP with shell commands disabled. Both connections use the configured
 identity and known hosts. An unreadable candidate or malformed reply aborts
-the plan. Hashing occurs before the adaptive transfer loop, under the guard.
+the plan. Pi hashing uses the verification controller before the transfer loop.
 
 After the unmatched deletion count passes, Linux renameat2 with
 RENAME_NOREPLACE moves each file within current. The worker restores the
@@ -311,8 +311,27 @@ it there. Staying at or below 65°C for a minute allows 5 again.
 
 A log line's `actual` describes the preceding interval. `limit` describes
 the new setting. `bytes` starts over with each rclone process. A reported
-transfer error or lost control connection aborts the child. Verification
-has no adaptive bandwidth cap, though the service guard still supervises it.
+transfer error or lost control connection aborts the child.
+
+### Verification work and rest intervals
+
+Verification uses the same temperature bands and cooldown. In ascending
+temperature order the target duty percentages are 100, 80, 65, 50, 35,
+20 and 10. Each pass starts at 65% or lower and samples about every three
+seconds. At 75°C or an active power fault the safety check aborts the job.
+
+The Pi runs one rclone checker for baseline `check --download` and SFTP
+`hashsum --download`. Within each half-second period the worker suspends
+only its comparison child with SIGSTOP during the rest interval and resumes
+it with SIGCONT. The guard continues monitoring independently. A final sensor
+check follows a successful child exit before the baseline marker can be written.
+The worker spools captured hash output to a temporary file to avoid blocking
+on a full pipe.
+
+For local SHA-256 comparisons, a shared budget spans the files in a batch.
+The worker checks the budget between 256 KiB reads so it can rest mid-file.
+Blocking disk reads and scheduling delays can change the effective duty.
+Windows PowerShell hashing and non-Pi verification are unchanged.
 
 ## Scheduling, recovery and test boundaries
 

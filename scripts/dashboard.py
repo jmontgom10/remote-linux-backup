@@ -146,10 +146,15 @@ def operation(s,w=79,expanded=False):
 
     elapsed = duration(s['now']-a.get('start',s['now']))
     title = MODES.get(a['mode'],'WORKING')
-    if a['mode']=='audit':
-        return [progress(title,a.get('compared'),a.get('common'),'Elapsed',elapsed),
-                field('Phase',a.get('phase','--')),
-                field('Compared',f"{a.get('compared',0)}/{a.get('common','--')} | Mismatches {a.get('mismatches',0)}"),
+    if a['mode'] in ('audit','verify') or a.get('duty') is not None:
+        done = a.get('checks' if a['mode']=='verify' else 'compared',0)
+        duty = f"{a['duty']}%" if a.get('duty') is not None else '--'
+        count = f"{done}/{a.get('common','--')}"
+        if a['mode']=='audit':
+            count += f" | Mismatches {a.get('mismatches',0)}"
+        return [progress(title,done,a.get('common'),'Elapsed',elapsed),
+                metrics('Phase',a.get('phase','--'),'Duty',duty,'Thermal',a.get('thermal','--')),
+                field('Compared',count),
                 field('Current file',a.get('checking','--')),field('Destination',a.get('root','--'))]
 
     adaptive = a.get('limit') is not None

@@ -75,6 +75,17 @@ class Reconciliation(TestCase):
         # Exercise real hash output parsing with local paths instead of SSH.
         def local(*args, **kwargs):
             return backup.rclone(*(str(self.src) if a=='desk:/D:/Test' else a for a in args), **kwargs)
-        with patch.dict(reconcile.REMOTE, track_moves=False):
-            result = reconcile.source_hashes(local, 'desk:/D:/Test', ['keep'])
-        self.assertEqual(result, {'keep':reconcile.moves.digest(self.src/'keep')})
+        for pi in (False,True):
+            with patch.dict(reconcile.REMOTE, track_moves=False), patch.object(backup,'PI',pi), \
+                    patch('adaptive.sensors',return_value=(68,'ok')) as read:
+                result = reconcile.source_hashes(local, 'desk:/D:/Test', ['keep'])
+                self.assertEqual(read.called,pi)
+                self.assertEqual(result, {'keep':reconcile.moves.digest(self.src/'keep')})
+
+    def test_pi_audit_and_sync_use_paced_mirror_hashes(self):
+        with patch.object(reconcile.moves,'PI',True), \
+                patch('adaptive.sensors',return_value=(65,'ok')) as read:
+            for mode in ('audit','sync'):
+                read.reset_mock()
+                backup.run(self.root,str(self.src),mode)
+                self.assertTrue(read.called,mode)
