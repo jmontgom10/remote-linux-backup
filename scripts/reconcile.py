@@ -7,6 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import moves
+import telemetry
+import time
 from settings import REMOTE, CHECK_CALENDAR
 
 
@@ -55,6 +57,7 @@ def audit(rc, source, current, expected, existing):
     # when a new or missing file already proves the trees differ. A source
     # change during the scan must not be reported as a clean verification.
     names = sorted(expected.keys() & existing.keys())
+    telemetry.update(phase='Hashing source', compared=0, common=len(names))
     try:
         hashes = source_hashes(rc, source, names) if names else {}
     except moves.SourceChanged:
@@ -64,8 +67,14 @@ def audit(rc, source, current, expected, existing):
         # a generic read error as a source change.
         inventory(rc, source, expected)
         raise
-    mismatches = [n for n in names
-                  if moves.digest(moves.checked(current, n)) != hashes[n]]
+    mismatches = []
+    report = 0
+    for index,name in enumerate(names):
+        if time.monotonic() >= report:
+            telemetry.update(phase='Comparing mirror',compared=index,checking=name,mismatches=len(mismatches))
+            report = time.monotonic()+2
+        if moves.digest(moves.checked(current, name)) != hashes[name]:
+            mismatches.append(name)
     inventory(rc, source, expected)
     differences = [
         ('source only', sorted(expected.keys() - existing.keys())),
@@ -76,6 +85,8 @@ def audit(rc, source, current, expected, existing):
         for name in paths[:20]:
             print(f'{reason}: {name!r}', flush=True)
     count = sum(len(paths) for _, paths in differences)
+    telemetry.update(compared=len(names),mismatches=len(mismatches), differences=count,
+                     missing=len(differences[0][1]),extra=len(differences[1][1]))
     print(f'SHA-256 audit: {len(names)} compared, {count} differences', flush=True)
     return count
 

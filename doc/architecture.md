@@ -7,6 +7,26 @@ The command selects a systemd job, the job starts a supervisor, and the
 supervisor launches a worker. The worker decides what should happen to
 each folder. Only rclone transfers file contents.
 
+## Dashboard observations
+
+The installed `backup-status` entry point runs `dashboard.py`. Its renderer
+accepts the same snapshot exported as JSON. `monitor.py` samples Linux
+counters, device UUIDs, Pi sensors and systemd independently of the workers.
+CPU and RAM refresh every two seconds, units every ten, mounts every thirty
+and optional SMART data every ten minutes. No viewer opens a remote session
+or polls the authenticated rclone control endpoint.
+
+The installer runs `status_index.py` with read-only mirror access to count
+local files. Guarded workers use `telemetry.py` to publish atomic private
+snapshots in `/run/linux-backup/live.json` and bounded history in
+`/var/lib/linux-backup/status.json`. These directories use systemd mode 0700.
+The run lock serializes pair writers. A separate reader drains rclone JSON
+progress every two seconds and forwards errors to the guard. The thermal
+control interval is unchanged. Mirror inventories supply logical sizes and
+archive sizes refresh after generation changes. No credentials are recorded.
+Status files include paths and are retained on uninstall. Jobs can continue
+if writing the status snapshot fails.
+
 ## Follow a job across files
 
 ```mermaid

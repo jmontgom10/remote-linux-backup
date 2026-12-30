@@ -38,6 +38,8 @@ guarded_job() {
     root=$(PYTHONPATH=scripts python3 -c 'from settings import ROOT; print(ROOT)')
     [[ $root =~ ^/[a-zA-Z0-9_./-]+$ && $EUID != 0 ]] || return 1
     sudo -n systemd-run --unit="$unit" --wait "${output[@]}" --collect \
+        -p StateDirectory=linux-backup -p RuntimeDirectory=linux-backup \
+        -p StateDirectoryMode=0700 -p RuntimeDirectoryMode=0700 -p RuntimeDirectoryPreserve=yes \
         --uid="$(id -un)" --working-directory="$PWD" -p SupplementaryGroups=systemd-journal \
         -p NoNewPrivileges=yes -p PrivateTmp=yes -p ProtectSystem=strict \
         -p ProtectHome=read-only -p "ReadWritePaths=$root" -p UMask=0077 \

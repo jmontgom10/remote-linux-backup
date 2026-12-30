@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE, DELETION
 import moves
+import telemetry
 from reconcile import reconcile, audit
 
 # --- 1. Build the plan before changing any mirror ---
@@ -137,9 +138,15 @@ def rclone(*args, capture=False):
         return transfer(['rclone','--config','/dev/null','--retries','1',
             '--low-level-retries','1','--transfers','1','--checkers','2',
             '--multi-thread-streams','0','--stats','1m','--stats-log-level','NOTICE',*args])
-    return subprocess.run(['rclone','--config','/dev/null','--retries','1',
+    cmd = ['rclone','--config','/dev/null','--retries','1',
         '--transfers','2','--checkers','4','--stats','0' if capture else '1m','--stats-log-level','NOTICE',
-        *args], check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
+        *args]
+    if not capture and args[0] in ('copy','sync','check') and '--dry-run' not in args:
+        status = telemetry.finish(telemetry.spawn(cmd))
+        if status:
+            raise subprocess.CalledProcessError(status,cmd)
+        return
+    return subprocess.run(cmd, check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
 
 # Index relative names with size and timestamp. Only move candidates need
 # a content hash. Normal comparisons remain rclone's responsibility.
@@ -194,6 +201,11 @@ def review_id(root, src, incoming, existing, planned, removals):
 
 
 def run(root, src, mode, approval=None):
+    with telemetry.operation(root, identity(src), mode):
+        return process_pair(root, src, mode, approval)
+
+
+def process_pair(root, src, mode, approval):
     require(root.resolve() == root and root.is_dir(), 'Invalid destination')
     with (root/'.lock').open('a') as lock:
         acquire(lock)
@@ -219,11 +231,17 @@ def run(root, src, mode, approval=None):
         if mode == 'audit':
             # Do not create mirror directories, expire history or change
             # the baseline marker during an independent integrity check.
-            return audit(rclone, src, current, incoming, files(current))
+            local = files(current)
+            telemetry.inventory(local)
+            differences = audit(rclone, src, current, incoming, local)
+            if differences:
+                telemetry.update(result='MISMATCH', reason=f'{differences} differences')
+            return differences
         if mode in ('copy','verify'):
             current.mkdir(exist_ok=True)
             history.mkdir(exist_ok=True)
         existing = files(current)
+        telemetry.inventory(existing)
         limit = budget(len(existing))
         missing = existing.keys() - incoming.keys()
         print(mode, len(incoming),'source files,',len(missing),'destination-only',flush=True)
@@ -260,15 +278,23 @@ def run(root, src, mode, approval=None):
                 limit = remaining
                 print(f'Approved {remaining} reviewed removals for this sync only.', flush=True)
             elif remaining > limit:
+                telemetry.update(protected=sorted(approved)[:20], proposed=remaining, allowed=limit)
                 raise Blocked(f'Deletion limit exceeded ({remaining} > {limit}). Pair unchanged. Run start-sync --review-deletions.')
             history.mkdir(exist_ok=True)
             moves.apply(current, planned)
+            telemetry.update(moved=len(planned), reused=sum(move[2][2] for move in planned))
             rc('sync',src,current,*options,'--delete-after','--max-delete',str(limit),
                inventory=incoming, removals=approved)
             expire(history)
+            telemetry.update(deleted=remaining)
+            telemetry.inventory(incoming)
+            telemetry.archive_size(history)
         else:
             if mode == 'copy':
                 rc('copy',src,current,*options)
+                if telemetry.enabled():
+                    telemetry.inventory(existing | incoming)
+                    telemetry.archive_size(history)
             else:
                 rc('check',src,current,'--download')
                 verified.write_text(identity(src))

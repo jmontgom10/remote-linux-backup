@@ -2,6 +2,7 @@
 import base64, bisect, http.client, json, os, secrets, subprocess, time
 from datetime import datetime, timezone
 from guard import sensors, check
+import telemetry
 
 # --- 1. Translate temperature into a speed ceiling ---
 # The six boundaries split Celsius readings into seven bands. Higher indices are
@@ -74,7 +75,7 @@ def transfer(cmd, simulate=False):
     control = Controller()
     temp,flags = sensors(False)
     rate,_ = control.update(temp,time.monotonic())
-    proc = subprocess.Popen(cmd+['--rc','--rc-addr','127.0.0.1:15572','--bwlimit',f'{rate}M'],env=env)
+    proc = telemetry.spawn(cmd+['--rc','--rc-addr','127.0.0.1:15572','--bwlimit',f'{rate}M'],env=env)
     start = time.monotonic()
     previous = start
     count = 0
@@ -114,6 +115,8 @@ def transfer(cmd, simulate=False):
             # tick and whenever the rate changes. Anchor deadlines to the start
             # to avoid accumulating RPC latency.
             total = stats['bytes']
+            thermal = {'heat':'REDUCE','cool':'INCREASE'}.get(reason,'COOLDOWN' if control.cool else 'HOLD')
+            telemetry.update(limit=rate*MIB,thermal=thermal)
             speed = (total-count)/MIB/(now-previous)
             if tick%3==0 or reason!='hold' or simulate:
                 print(datetime.now(timezone.utc).isoformat(timespec='seconds'),
@@ -125,7 +128,7 @@ def transfer(cmd, simulate=False):
                 proc.wait(timeout=max(.1,start+tick*10-time.monotonic()))
             except subprocess.TimeoutExpired:
                 pass
-        check(proc.wait()==0,'transfer failed')
+        check(telemetry.finish(proc)==0,'transfer failed')
         if simulate:
             check(tick>=3 and rate==2 and 1.6<speed<2.4,'live change not verified')
     finally:

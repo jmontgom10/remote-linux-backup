@@ -104,7 +104,7 @@ systemd-analyze verify "$stage"/*
 # A prior release installed standalone scripts. Accept those carrying the
 # project identifier or links already targeting this checkout. Refuse unexpected
 # command collisions before installing units.
-for name in start-backup stop-backup start-sync stop-sync; do
+for name in start-backup stop-backup start-sync stop-sync backup-status; do
     dst=/usr/local/bin/$name
     if [[ -e $dst && $(readlink -f "$dst") != "$base/scripts/$name" ]]; then
         grep -q 'pi-backup' "$dst" || { echo "Refusing to replace $dst"; exit 1; }
@@ -112,11 +112,11 @@ for name in start-backup stop-backup start-sync stop-sync; do
 done
 
 # --- 6. Publish the validated installation ---
-# Install the rendered units and link the four commands directly to their
+# Install the rendered units and link the five commands directly to their
 # tracked scripts. Retire the old automatic activation hook. Every installation
 # ends with scheduling disabled so the operator controls the first sync.
 sudo install -m644 "$stage"/* /etc/systemd/system/
-for name in start-backup stop-backup start-sync stop-sync; do
+for name in start-backup stop-backup start-sync stop-sync backup-status; do
     sudo ln -sfnT "$base/scripts/$name" "/usr/local/bin/$name"
 done
 legacy=/etc/systemd/system/pi-backup-activate.service
@@ -125,4 +125,11 @@ if [[ -f $legacy ]] && grep -q 'Enable verified backup schedule' "$legacy"; then
 fi
 sudo systemctl daemon-reload
 sudo systemctl disable --now backup.timer backup-audit.timer
+# Seed local sizes once. The viewer never walks large directory trees.
+# The indexer has read-only access to the mirror and no Windows connection.
+sudo systemd-run --quiet --wait --pipe --collect --unit=backup-status-index \
+    --uid="$user" -p StateDirectory=linux-backup -p StateDirectoryMode=0700 \
+    -p ProtectHome=read-only -p ProtectSystem=strict -p NoNewPrivileges=yes \
+    /usr/bin/python3 "$base/scripts/status_index.py" ||
+    echo 'Initial dashboard sizes unavailable. Workers will refresh them.' >&2
 echo 'Installed. Scheduling disabled.'

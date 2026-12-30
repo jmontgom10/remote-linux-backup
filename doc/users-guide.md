@@ -388,7 +388,7 @@ the timer disabled and run `start-sync --once` as needed.
 | `python3 scripts/backup.py ready` | Check the selected verification records. |
 | `./scripts/preview.sh` | Dry-run a copy. No source file changes. |
 
-The four installed commands work from any directory. They use noninteractive
+The five installed commands work from any directory. Service controls use noninteractive
 sudo. If sudo requires a password, run `sudo -v` in your own terminal first.
 The timer follows the configured calendar. It does
 not watch files continuously. A long job skips overlapping starts. There is
@@ -438,6 +438,48 @@ An empty source always stops the job. No token is needed within budget.
 The approval job uses `sudo systemd-run` as the backup account, with output
 in the terminal. To interrupt that job use `sudo systemctl stop backup-approval.service`.
 Completed changes are not rolled back.
+
+## Backup status dashboard
+
+Run `backup-status` as the installing account in an 80-column, 24-row
+terminal or larger. No sudo is required. For an existing installation,
+rerun `./scripts/install.sh` while jobs and timers are stopped to install
+the command and grant the workers access to private status directories.
+The installer seeds local sizes once. Scheduling stays disabled.
+
+| Command | Output |
+| --- | --- |
+| `backup-status` | Live overview, refreshed every second. Redirecting stdout produces one plain snapshot. |
+| `backup-status --once` | One plain 80×24 screen suitable for an SSH command or log. |
+| `backup-status --interval 5 --no-color` | Refresh every five seconds without colors. |
+| `backup-status --json` | One structured snapshot with Unix timestamps, bytes and bytes per second. Protect it like a log containing private paths. |
+| `backup-status --help` | Show command options. |
+
+Use **1** for overview, **2** for all configured devices, **3** for dataset
+paths and individual success times, **4** for transfer and timer details,
+and **5** for alerts and up to 100 recent pair operations. Use arrow keys
+to scroll details, **R** to refresh and **Q** to quit. Closing the display
+leaves jobs alone. Smaller screens prompt for a resize.
+
+The overview prioritizes active datasets. The first alert replaces the
+top divider. Use Events for the rest. Sizes use powers of 1024 (K, M, G
+and T). Free space excludes filesystem reservations. USB status reflects
+the presence and UUID of configured mounts. Power distinguishes active
+undervoltage from past events. SMART readings require supported hardware,
+smartctl and existing read permissions. Unknown values show as -- or N/A.
+
+Verified means the source identity matches a previous baseline check.
+HEALTHY also requires a recorded good comparison without a known unresolved
+failure. Neither proves files have stayed unchanged since the check. Last
+success across pairs shows the oldest of their latest successes, or -- if
+any enabled pair lacks one. SHA-256 refers to the independent audit.
+Per-pair baseline verification times appear on page 3.
+
+Progress and ETA are estimates for the current transfer phase. The largest
+active file appears on the overview. Source hashing may give no intermediate
+counts. Dataset totals reflect the latest inventory, not a continuous scan.
+Earlier jobs have no retroactive progress or success records. Failures before
+a worker starts may appear only in systemd. Check the journal for details.
 
 ## Monitor a job
 

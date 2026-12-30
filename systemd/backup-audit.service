@@ -5,6 +5,11 @@ After=network-online.target backup.service
 RequiresMountsFor=@MOUNT@
 
 [Service]
+StateDirectory=linux-backup
+StateDirectoryMode=0700
+RuntimeDirectory=linux-backup
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 Type=oneshot
 SuccessExitStatus=75 76
 User=@USER@

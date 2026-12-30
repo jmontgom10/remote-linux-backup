@@ -1,0 +1,192 @@
+"""Publish observations without granting the dashboard control over transfers."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+STATE = Path('/var/lib/linux-backup/status.json')
+LIVE = Path('/run/linux-backup/live.json')
+_active = None
+_lock = threading.RLock()
+
+
+def read(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(path, data):
+    # Replace a complete private snapshot in one rename. Status reporting
+    # is best effort: a full state volume must never abort a guarded copy.
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', delete=False) as stream:
+            tmp = Path(stream.name)
+            json.dump(data, stream)
+        tmp.replace(path)
+    except (OSError, ValueError, TypeError):
+        if tmp:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def update(**fields):
+    with _lock:
+        if _active is not None:
+            _active.update(fields, updated=time.time())
+            save(LIVE, _active)
+
+
+def record(event):
+    # The worker holds the global run lock. Keep the latest success for
+    # each operation separately so a busy sync timer cannot evict a weekly
+    # audit or a one-time baseline from the last-success display.
+    data = read(STATE)
+    pairs = data.setdefault('pairs', {})
+    pair = pairs.setdefault(event['root'], {})
+    if pair.get('identity') != event['identity']:
+        pair.clear()
+    pair['identity'] = event['identity']
+    pair['latest'] = event
+    for key in ('size','files','history','archive_stamp','measured','last_file','last_time','last_size'):
+        if key in event:
+            pair[key] = event[key]
+    if event['result'] == 'OK':
+        pair.setdefault('success', {})[event['mode']] = event['end']
+    if event['mode'] in ('verify','audit'):
+        pair['integrity'] = event['result']
+    if event['mode'] == 'sync':
+        pair['sync'] = event['result']
+    data['events'] = [event, *data.get('events', [])[:99]]
+    save(STATE, data)
+
+
+@contextmanager
+def operation(root, identity, mode):
+    global _active
+    # Only instrument real supervised jobs. Review, dry runs and unit tests
+    # outside a service cannot alter the server's status records.
+    if mode == 'review' or os.getenv('STATE_DIRECTORY') != str(STATE.parent):
+        yield
+        return
+    _active = dict(root=str(root), identity=identity, pid=os.getpid(),
+                   mode='sync' if mode == 'approve' else mode, start=time.time())
+    update(phase='Inventory')
+    try:
+        yield
+    except BaseException as error:
+        result = {'Blocked':'BLOCKED','SourceChanged':'INCOMPLETE','Busy':'SKIPPED',
+                  'CalledProcessError':'FAILED'}.get(type(error).__name__, 'FAILED')
+        reason = (f'{error.cmd[0]} exited {error.returncode}' if isinstance(error, subprocess.CalledProcessError)
+                  else str(error)[:240])
+        update(result=result, reason=reason)
+        raise
+    finally:
+        with _lock:
+            event = _active
+            _active = None
+            event.setdefault('result','OK')
+            event['end'] = time.time()
+            try:
+                record(event)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                print('WARNING: unable to update status history', file=sys.stderr)
+            save(LIVE, {})
+
+
+def enabled():
+    return _active is not None
+
+
+def inventory(listing):
+    if _active is not None:
+        update(size=sum(v[0] for v in listing.values()), files=len(listing), measured=time.time())
+
+
+def archive_size(history):
+    # Scan only on a new archive generation or expiry. The dashboard never
+    # walks the trees. Do not follow links or report partial sizes as zero.
+    if _active is None:
+        return
+    try:
+        stamp = history.stat().st_mtime_ns
+        previous = read(STATE).get('pairs',{}).get(str(history.parent),{})
+        if previous.get('archive_stamp') == stamp and 'history' in previous:
+            update(history=previous['history'], archive_stamp=stamp)
+            return
+        def failed(error):
+            raise error
+        total = sum((Path(folder)/name).lstat().st_size
+                    for folder,_,names in os.walk(history,onerror=failed) for name in names)
+        update(history=total, archive_stamp=stamp)
+    except (OSError, AttributeError):
+        pass
+
+
+def log_line(line):
+    # Accept only selected rclone fields. In particular never store command
+    # lines, SSH settings or control endpoint credentials.
+    item = json.loads(line)
+    stats = item.get('stats')
+    if stats:
+        fields = {k:stats.get(k) for k in ('bytes','totalBytes','speed','eta','transfers','totalTransfers','errors')}
+        active = stats.get('transferring') or []
+        fields['active'] = [{k:f.get(k) for k in ('name','size','bytes','percentage')} for f in active]
+        update(**fields)
+        return
+    msg = item.get('msg','')
+    if msg.startswith('Copied') and item.get('object'):
+        with _lock:
+            if _active is not None:
+                key = 'added' if 'new' in msg else 'modified'
+                _active[key] = _active.get(key,0)+1
+                _active.update(last_file=item['object'],last_time=time.time(),last_size=item.get('size'))
+                if not item.get('size'):
+                    path = Path(_active['root'])/'current'/item['object']
+                    if not Path(item['object']).is_absolute() and '..' not in path.parts:
+                        try:
+                            _active['last_size'] = path.lstat().st_size
+                        except OSError:
+                            pass
+        return
+    level = item.get('level','info')
+    if level not in ('info','debug'):
+        prefix = 'ERROR' if level in ('critical','error','alert','emergency') else 'NOTICE'
+        print(f"{prefix}: {item.get('object','')} {msg}",flush=True)
+
+
+def spawn(cmd, **kwargs):
+    # A dedicated pipe drains JSON independently of the ten-second thermal
+    # controller. No network endpoint is exposed to the dashboard.
+    if _active is None:
+        return subprocess.Popen(cmd, **kwargs)
+    update(phase='Transfer' if cmd[1] != 'check' else 'Full comparison', active=[])
+    proc = subprocess.Popen([*cmd,'--use-json-log','--log-level','INFO','--stats','2s'],
+                            stderr=subprocess.PIPE, **kwargs)
+    def drain():
+        with proc.stderr:
+            for line in proc.stderr:
+                try:
+                    log_line(line)
+                except (ValueError, TypeError, AttributeError, KeyError):
+                    print(line.decode(errors='replace').rstrip(), flush=True)
+    proc.reporter = threading.Thread(target=drain, daemon=True)
+    proc.reporter.start()
+    return proc
+
+
+def finish(proc):
+    status = proc.wait()
+    if hasattr(proc,'reporter'):
+        proc.reporter.join()
+    return status

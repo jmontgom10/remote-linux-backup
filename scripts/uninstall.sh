@@ -23,7 +23,7 @@ sudo systemctl stop backup.service backup-audit.service backup-verify.service ba
 # Remove links still pointing to this checkout and the known systemd files. The
 # working tree, private TOML, SSH keys, current files and history are outside
 # the removal list.
-for name in start-backup stop-backup start-sync stop-sync; do
+for name in start-backup stop-backup start-sync stop-sync backup-status; do
     dst=/usr/local/bin/$name
     if [[ $(readlink "$dst") == "$base/scripts/$name" ]]; then sudo unlink "$dst"; fi
 done

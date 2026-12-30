@@ -60,6 +60,8 @@ and the optional manual copy workflow.
 | Command | Effect |
 | --- | --- |
 | python3 scripts/backup.py list | Show enabled sources and destinations |
+| backup-status | Live read-only [80×24 dashboard](doc/users-guide.md#backup-status-dashboard) with storage, transfer and event views |
+| backup-status --once | Print a single snapshot. Use `--json` for automation. |
 | ./scripts/preview.sh | Simulate a copy without transferring content |
 | start-backup | Start or resume a background copy without removing destination-only files |
 | stop-backup | Stop a copy or verification |
