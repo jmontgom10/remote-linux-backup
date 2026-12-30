@@ -2,16 +2,18 @@
 Description=Mirror Windows files and archive changes
 Wants=network-online.target
 After=network-online.target
-RequiresMountsFor=/mnt/nas-storage
+RequiresMountsFor=@MOUNT@
 
 [Service]
 Type=oneshot
-User=jordan
+User=@USER@
+WorkingDirectory=@BASE@
+SupplementaryGroups=systemd-journal
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
-ReadWritePaths=/mnt/nas-storage/backups/MONTGOMERY-DESK
+ReadWritePaths=@ROOT@
 TimeoutStartSec=infinity
-ExecStart=/usr/bin/python3 /home/jordan/pi-backup/guard.py sync
+ExecStart=/usr/bin/python3 @BASE@/scripts/guard.py sync

@@ -1,110 +1,95 @@
-# MONTGOMERY-DESK backup
+# Remote Linux Backup
 
-## Manual controls on pi-nas
+A Linux server pulls Windows folders over SFTP. Each configured pair has a
+current mirror and 30 days of history on the same drive. A second independent
+copy is still needed for drive failure.
 
-Run as jordan from any directory. The initial setup selects two small sample
-folders. The original D drive pair is disabled. Keep Windows awake during jobs.
+## Requirements
 
-| Command | Action |
+Use a trusted, persistent checkout on a Linux host with systemd, Bash, sudo,
+Python 3.11+, util-linux, OpenSSH tools and rclone with SFTP support. Run
+as the account that owns the backups, not root. The installer can install
+missing Python, util-linux and rclone via apt. On other distributions install
+those dependencies first. The service uses /usr/bin/python3 and the
+systemd-journal group. Pi monitoring additionally requires vcgencmd and
+/sys/class/thermal/thermal_zone0/temp. No Pi tools are needed by default.
+
+## First installation
+
+1. Configure a Windows SFTP account with read access to the selected folders.
+   Set up unattended SSH key authentication. Verify the server fingerprint
+   independently and pin it in known_hosts. Test SFTP as the Linux user.
+2. Mount a local filesystem with a stable UUID. Run
+   `findmnt -no UUID --mountpoint /your/mount`. Create a dedicated writable
+   storage root below it. Use simple absolute paths without spaces for the
+   checkout, mount and root. Windows folders may contain spaces.
+3. From the checkout run `cp -n backup.example.toml backup.toml`.
+   Edit the local file. Never commit private keys or host settings.
+   Repeat [[pair]] for each source. Destinations are dedicated, non-overlapping
+   directories under the root, each containing current and history.
+   Set raspberry_pi = true only on compatible hardware. Optional extra
+   mounts are also required to remain connected throughout jobs.
+4. Run `./scripts/install.sh`. It validates the settings, renders systemd
+   units, links commands into /usr/local/bin and leaves the timer disabled.
+   The checkout must remain in place. Rerun after changing storage paths
+   or service templates. One installation per host is supported.
+
+## Operator workflow
+
+Run these commands as the installing user. Keep Windows awake during transfers.
+The commands use sudo for systemctl. If needed, authenticate with sudo -v first.
+
+| Command | Effect |
 | --- | --- |
-| python3 ~/pi-backup/backup.py list | Show enabled pairs without copying |
-| python3 ~/pi-backup/backup.py preview | Preview a copy without writing files |
-| start-backup | Start or resume a background copy, keeping destination-only files |
-| start-backup --verify | After copying, compare every file by reading both sides |
+| python3 scripts/backup.py list | Show enabled sources and destinations |
+| ./scripts/preview.sh | Simulate a copy without transferring content |
+| start-backup | Start or resume a background copy without removing destination-only files |
 | stop-backup | Stop a copy or verification |
-| start-sync --once | Run one verified mirror pass, leave the timer unchanged |
-| start-sync | Enable the persistent timer for :00 and :30, including after reboot |
-| stop-sync | Disable scheduling and stop an active sync |
+| start-backup --verify | Compare the full contents of both sides after copying |
+| start-sync --once | Run a single verified mirror pass, leaving the timer unchanged |
+| start-sync | Enable the persistent timer at :00 and :30, including after reboot |
+| stop-sync | Disable the timer and stop the active sync |
 
-A persistent timer can catch up immediately. A missed source connection fails
-that run. The timer tries again on the next scheduled tick. Check completion
-with systemctl status pi-backup-baseline or systemctl status pi-backup-verify.
-A completed oneshot is inactive with a successful result. Stopping a running job
-can produce a failed status. Review journalctl -u pi-backup.service for sync.
+A missed timer tick can cause immediate execution on activation. A failed
+run does not retry within the job. An enabled timer retries on the next tick.
+Copy and verification never enable scheduling. Stop both jobs before editing
+settings or pulling updates. Reverify after changing source identity or paths.
 
-## Folder pairs
+Use `systemctl status pi-backup-baseline pi-backup-verify pi-backup.service pi-backup.timer`.
+A running oneshot shows activating. Look for successful completion in
+`journalctl -u pi-backup-baseline -u pi-backup-verify -u pi-backup.service`.
+On Windows use `.\scripts\status.ps1 -Server user@host -Identity path-to-key`
+or set BACKUP_SERVER and BACKUP_IDENTITY in your session.
 
-Run stop-sync and stop-backup before editing. Edit ~/pi-backup/backup.toml
-on the Pi. The Windows project backup.toml is a separate template. Repeat
-[[pair]] using enabled = true, source and destination. Use single-quoted
-absolute Windows paths. The remote is fixed to MONTGOMERY-DESK. Each
-destination is a dedicated root containing current and history. Use
-non-overlapping subdirectories of /mnt/nas-storage/backups/MONTGOMERY-DESK.
-That parent itself is reserved for the original pair when enabled alone.
-Never reuse a destination for unrelated files. Changing a source requires
-fresh verification. Active pairs run in order and an error stops the job.
-Stop on errors and review any destination-only files before verification.
-A copy alone cannot reconcile previous deletions. Verify reads at unrestricted
-speed with the temperature guard. Copy and sync use adaptive throttling.
+## Safety and recovery
 
-Installed scripts live in ~/pi-backup and commands in /usr/local/bin.
-Units in /etc/systemd/system use the same paths. The obsolete activation
-unit is unused. No successful copy or verification enables scheduling.
+Pairs run sequentially. A fault halts the job without rolling back completed
+pairs. Empty sources, wrong mounts, unverified syncs and overlapping jobs
+are refused. Sync uses size and time for routine comparisons. It stops before
+deleting more than 5% of files rounded down, minimum one and maximum 100.
+Replacements are archived but do not count against that limit. Inspect
+unexpected destination-only files before verification. Interrupted files
+may transfer again.
 
-## Preview from Windows PowerShell
+To restore, stop sync and copy the desired file from current or
+history/<UTC-run-time>/<relative-path> to a separate location for inspection.
+Expired history is removed on successful sync runs. Never repurpose a
+destination for an unrelated source.
 
-Run from the project root after checking the Pi identity per AGENTS.md.
+Pi mode uses adaptive bandwidth for copies and syncs. It starts at up to
+5 MiB/s, adjusts between 1 and 8 MiB/s, and stops at 75 C or on active
+power faults. It uses authenticated loopback RPC on port 15572. Verification
+is not bandwidth limited. Mount checks and kernel error monitoring remain
+active without Pi mode.
 
-```powershell
-Get-Content -Raw scripts/preview.sh | ssh.exe -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o ConnectTimeout=6 -i "$HOME\.ssh\montgomery_pi_nas" jordan@pi-nas "tr -d '\r' | bash"
-```
+## Updates and removal
 
-The preview checks the NAS filesystem UUID and uses the Pi user's existing
-SSH key and known hosts. It lists the source and simulates a copy.
-Reported transfer totals are estimates. No file contents are verified.
+Before migrating an older checkout with tracked backup.toml, save a private
+copy outside the checkout before pulling. Use the new example to populate
+remote, storage and monitor settings and append the saved pair definitions.
+Local changes to previously tracked files must be reconciled before pulling.
 
-## Deployment and monitoring
-
-Run `./scripts/status.ps1` in PowerShell. The Pi runs scripts/backup.py from
-/home/jordan/pi-backup and loads the units in systemd/ from /etc/systemd/system.
-The baseline service runs guard.py and backup.py copy only. It never enables
-the timer or runs verification. The timer stays disabled pending review.
-During copying systemd shows activating. Keep Windows awake. The guard
-checks CPU temperature, current power flags and USB identities every few
-seconds, logs readings every 30 seconds and watches kernel messages.
-At 75 C or on a detected fault, the service stops without restarting.
-Check the journal before manual resumption. Completed files are reused.
-A partial file may need to transfer again. Verification is still required
-before allowing scheduled sync. The configured timer interval is 30 minutes.
-
-For troubleshooting on the Pi use journalctl -u pi-backup-baseline and
-journalctl -u pi-backup.service. After resolving a baseline failure, rerun
-sudo systemctl start --no-block pi-backup-baseline while the timer is disabled.
-Check the logs for errors first. A same-size, same-time mismatch may require
-a targeted recopy. Stop scheduling with sudo systemctl disable --now pi-backup.timer.
-This does not interrupt an active job.
-
-## Recovery
-
-Under the corresponding destination look in current first, then
-history/<UTC run timestamp>/<original relative path>. Copy a version to a
-separate location and inspect it before restoring to Windows. The private
-directory is accessible to jordan on the Pi. History expires on successful
-sync runs after 30 days, measured by archive directory time, not source mtime.
-The history shares the same drive and cannot protect against drive failure.
-
-The script refuses an empty source, wrong filesystem UUID, concurrent jobs
-and unverified syncs. Deletion preflight allows 5% of existing files rounded
-down, minimum one, maximum 100. Larger changes need manual review. Replacements
-are archived but do not count against this limit. Routine comparisons use
-size and modification time. The Windows SSH account is not proven read-only.
-Disposable tests run with python3 test_backup.py in the Pi script directory.
-
-
-## Adaptive baseline
-
-The production copy uses scripts/adaptive.py with one transfer, two checkers
-and multithreaded transfers off. Inventory scans run separately. Every 10 s
-the controller sets the limit through an authenticated loopback rclone RPC
-endpoint that exists only during the copy. Initial limit is 5 MiB/s or less
-if warm. At 60, 64, 67, 69, 71 and 73 C the ceilings are respectively 6, 5,
-4, 3, 2 and 1 MiB/s. Below 60 C the ceiling is 8. To raise the rate one step
-the CPU must remain at least 2 C below the current band's lower threshold for
-60 seconds. The separate guard retains the 75 C stop. No automatic restart.
-
-Use journalctl -u pi-backup-baseline -g 'CPU=|PAUSED' for measurements.
-Actual speed covers the preceding sampling interval. Limit is the new setting.
-Bytes count this run only. UTC timestamps are embedded in measurement lines.
-Run python3 test_adaptive.py for simulated thresholds and cooldown tests.
-The timer remains disabled. Copy and sync use this controller.
-
+Stop jobs, run `git pull --ff-only` and rerun the installer to update.
+Run `./scripts/uninstall.sh` before removing or moving a checkout. It stops
+the jobs and removes the installed units and command links. It leaves
+backup data, configuration, checkout and shared packages in place.

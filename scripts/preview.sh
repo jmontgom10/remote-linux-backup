@@ -1,4 +1,4 @@
 #!/bin/bash
 set -eu
-cd /home/jordan/pi-backup
-exec python3 backup.py preview
+cd "$(dirname "$(readlink -f "$0")")/.."
+exec python3 scripts/backup.py preview

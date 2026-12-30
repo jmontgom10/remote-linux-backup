@@ -1,11 +1,11 @@
 #!/bin/bash
 set -eu
-cd /home/jordan/pi-backup
+cd "$(dirname "$(readlink -f "$0")")/.."
 if systemctl is-active --quiet pi-backup-baseline.service pi-backup-verify.service pi-backup.service; then
     echo 'Wait for the current job to finish.' >&2
     exit 1
 fi
-python3 backup.py ready
+python3 scripts/backup.py ready
 case "${1:-}" in
   '') sudo -n systemctl enable --now pi-backup.timer
       systemctl list-timers pi-backup.timer ;;

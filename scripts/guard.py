@@ -2,6 +2,7 @@
 """One guarded baseline copy. systemd stops the whole cgroup on failure."""
 import sys, os, re, selectors, subprocess, time
 from pathlib import Path
+from settings import PI, DEVICES
 
 def check(ok, reason):
     if not ok:
@@ -11,6 +12,8 @@ def output(*args):
     return subprocess.check_output(args, text=True, timeout=5).strip()
 
 def sensors(log):
+    if not PI:
+        return None, None
     temp = int(Path('/sys/class/thermal/thermal_zone0/temp').read_text())
     flags = output('vcgencmd','get_throttled')
     if log:
@@ -21,13 +24,18 @@ def sensors(log):
 
 def devices():
     result = []
-    for uuid, mount in [('68683945-aaf8-447a-a171-dbce970aa04a','/mnt/nas-storage'),
-                        ('630f92c3-33f2-411b-a238-7de9ae784a3b','/mnt/playable-media')]:
-        dev = Path('/dev/disk/by-uuid',uuid).resolve(strict=True)
-        check(output('findmnt','-nro','SOURCE','--mountpoint',mount)==str(dev),mount)
-        path = Path('/sys/class/block',dev.name).resolve(strict=True)
-        usb = next(p for p in path.parents if (p/'idVendor').exists())
-        result.append((path, (usb/'devnum').read_text()))
+    for device in DEVICES:
+        mount = device['mount']
+        uuid = output('findmnt','-nro','UUID','--mountpoint',mount)
+        check(uuid and uuid==device['uuid'],f'Wrong drive at {mount}')
+        result.append(output('findmnt','-nro','ID,MAJ:MIN','--mountpoint',mount))
+        if PI:
+            dev = Path('/dev/disk/by-uuid',uuid).resolve(strict=True)
+            path = Path('/sys/class/block',dev.name).resolve(strict=True)
+            for parent in path.parents:
+                if (parent/'idVendor').exists():
+                    result.append((parent,(parent/'devnum').read_text()))
+                    break
     return result
 
 fault = re.compile(r'under.?voltage|over.?current|usb .*disconnect|reset .*usb|I/O error|EXT4-fs (error|warning)|buffer i/o|offline device|error -[0-9]+|aborted journal',re.I)
@@ -76,5 +84,3 @@ def guard():
 
 if __name__=='__main__':
     guard()
-
-

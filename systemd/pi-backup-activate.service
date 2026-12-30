@@ -1,7 +1,0 @@
-[Unit]
-Description=Enable verified backup schedule
-ConditionPathExists=/mnt/nas-storage/backups/MONTGOMERY-DESK/.verified
-
-[Service]
-Type=oneshot
-ExecStart=/usr/bin/systemctl enable --now pi-backup.timer

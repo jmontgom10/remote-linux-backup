@@ -1,0 +1,26 @@
+# Copy to backup.toml in the checkout. Use literal strings for Windows paths.
+[remote]
+host = 'desktop.example.org'
+user = 'backup-reader'
+key = '~/.ssh/id_ed25519'
+known_hosts = '~/.ssh/known_hosts'
+
+[storage]
+mount = '/srv/backup'
+uuid = 'replace-with-filesystem-uuid'
+root = '/srv/backup/mirrors'
+
+[monitor]
+raspberry_pi = false
+# Optionally include additional mounts to monitor for disconnections.
+# extra = [{ mount = '/srv/media', uuid = 'second-filesystem-uuid' }]
+
+[[pair]]
+enabled = true
+source = 'D:\Test\notes'
+destination = '/srv/backup/mirrors/notes'
+
+[[pair]]
+enabled = false
+source = 'D:\Test\photos'
+destination = '/srv/backup/mirrors/photos'

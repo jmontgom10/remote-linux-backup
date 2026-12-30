@@ -1,16 +1,12 @@
 #!/usr/bin/python3
-import fcntl, json, os, shutil, subprocess, sys, time, tomllib, re
+import fcntl, json, os, shutil, subprocess, sys, time, re
 from pathlib import Path
 from datetime import datetime, timezone
 
-MOUNT = Path('/mnt/nas-storage')
-UUID = '68683945-aaf8-447a-a171-dbce970aa04a'
-ROOT = MOUNT / 'backups/MONTGOMERY-DESK'
-CONFIG = Path(__file__).with_name('backup.toml')
+from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE
 
-def pairs(config=CONFIG):
-    data = tomllib.loads(config.read_text(encoding='utf-8-sig'))
-    require(set(data)=={'pair'} and isinstance(data['pair'],list),'Expected [[pair]] entries')
+def pairs():
+    data = DATA
     selected = []
     for p in data['pair']:
         require(set(p)=={'source','destination','enabled'} and type(p['enabled']) is bool,
@@ -32,9 +28,12 @@ def pairs(config=CONFIG):
     require(selected,'No enabled pairs')
     return selected
 
+def identity(src):
+    return json.dumps([REMOTE['host'],REMOTE['user'],src])
+
 def ready(root,src):
     marker = root/'.verified'
-    require(marker.is_file() and not marker.is_symlink() and marker.read_text()==src
+    require(marker.is_file() and not marker.is_symlink() and marker.read_text()==identity(src)
             and (root/'current').is_dir(),f'Verify {root} first')
 
 def require(ok, message):
@@ -43,10 +42,10 @@ def require(ok, message):
 
 def drive(mount=MOUNT, expected=UUID):
     actual = subprocess.check_output(['findmnt','-nro','UUID','--mountpoint',str(mount)],text=True)
-    require(actual.strip() == expected, 'Wrong drive')
+    require(expected and actual.strip() == expected, 'Wrong drive')
 
 def rc(*args, capture=False):
-    if args[0] in ('copy','sync') and str(args[1]).startswith('desk:/') and '--dry-run' not in args:
+    if PI and args[0] in ('copy','sync') and str(args[1]).startswith('desk:/') and '--dry-run' not in args:
         from adaptive import transfer
         return transfer(['rclone','--config','/dev/null','--retries','1',
             '--low-level-retries','1','--transfers','1','--checkers','2',
@@ -98,7 +97,7 @@ def run(root, src, mode):
                 rc('copy',src,current,*options)
             else:
                 rc('check',src,current,'--download')
-                verified.write_text(src)
+                verified.write_text(identity(src))
         print(mode,'completed',flush=True)
 
 if __name__ == '__main__':
@@ -107,8 +106,8 @@ if __name__ == '__main__':
     require(mode in ('copy','verify','sync','ready','list','preview'),'Invalid mode')
     drive()
     os.chdir(ROOT)
-    settings = dict(TYPE='sftp',HOST='montgomery-desk',USER='jordan',
-        KEY_FILE='/home/jordan/.ssh/id_ed25519',KNOWN_HOSTS_FILE='/home/jordan/.ssh/known_hosts',
+    settings = dict(TYPE='sftp',HOST=REMOTE['host'],USER=REMOTE['user'],
+        KEY_FILE=REMOTE['key'],KNOWN_HOSTS_FILE=REMOTE['known_hosts'],
         DISABLE_HASHCHECK='true',SHELL_TYPE='none')
     os.environ.update({'RCLONE_CONFIG_DESK_'+k:v for k,v in settings.items()})
     selected = pairs()
@@ -128,5 +127,3 @@ if __name__ == '__main__':
                 rc('copy',src,root/'current','--dry-run','--create-empty-src-dirs')
             else:
                 run(root,src,mode)
-
-

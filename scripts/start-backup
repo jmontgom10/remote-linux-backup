@@ -1,6 +1,6 @@
 #!/bin/bash
 set -eu
-cd /home/jordan/pi-backup
+cd "$(dirname "$(readlink -f "$0")")/.."
 if systemctl is-active --quiet pi-backup.timer pi-backup.service pi-backup-baseline.service pi-backup-verify.service; then
     echo "A job or timer is active. Check status before starting." >&2
     exit 1
@@ -10,6 +10,6 @@ case "${1:-}" in
   --verify) unit=pi-backup-verify ;;
   *) echo 'Usage: start-backup [--verify]' >&2; exit 2 ;;
 esac
-python3 backup.py list
+python3 scripts/backup.py list
 sudo -n systemctl start --no-block "$unit.service"
 echo "Started $unit. Follow with journalctl -fu $unit"
