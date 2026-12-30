@@ -263,9 +263,9 @@ An already running service is not started again. A failed job has no
 immediate service restart. A still-enabled timer can try again at its next
 tick. Stop it before investigating repeated failures.
 
-[The recovery test](../scripts/test_backup.py) exercises real local rclone
-operations in a temporary tree. [Controller tests](../scripts/test_adaptive.py)
-exercise simulated time and optionally an actual rate change. Neither proves
+[The recovery test](../scripts/tests/test_backup.py) exercises real local rclone
+operations in a temporary tree. [Controller tests](../scripts/tests/test_adaptive.py)
+exercise simulated time and a real rate change on a local file. Neither proves
 that a production dataset is recoverable. File copies do not preserve a
 complete Windows installation, open application state or independent
 off-device history. See the [restore walkthrough](users-guide.md#restore-a-file)

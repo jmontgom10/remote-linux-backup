@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -12,7 +11,6 @@ from unittest.mock import patch
 import backup
 import moves
 
-SCRIPTS = Path(backup.__file__).parent
 TIME = '2026-01-01T00:00:00Z'
 
 
@@ -159,24 +157,3 @@ class MirrorRegression(Files):
                 pass
         self.assertTrue((self.current/'note').is_file(),
                         'Empty source after preflight removed the last file from current')
-
-
-class ExistingScenarios(TestCase):
-    # Retain the original end-to-end assertions as independent subprocesses.
-    # Expected error logs are useful for debugging, but only show on failure.
-    def scenario(self, name):
-        result = subprocess.run([sys.executable,str(SCRIPTS/name)],text=True,
-                                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=120)
-        self.assertEqual(result.returncode,0,result.stdout)
-
-    def test_recovery_and_locking(self):
-        self.scenario('test_backup.py')
-
-    def test_nested_rename_and_duplicates(self):
-        self.scenario('test_moves.py')
-
-    def test_cooldown_and_cutoff(self):
-        self.scenario('test_adaptive.py')
-
-    def test_calendar_rendering_and_validation(self):
-        self.scenario('test_schedule.py')

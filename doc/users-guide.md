@@ -466,9 +466,12 @@ checkout, private configuration, SSH material, packages and backed-up files.
 
 ### Optional software checks
 
-With a valid configuration, run `python3 scripts/test_backup.py` and
-`python3 scripts/test_adaptive.py` from the checkout. The former uses a
-temporary local directory and deliberately produces errors in refusal
-tests. Look for a final `PASS` and exit code zero. The latter simulates
-temperature changes without a real transfer when invoked without arguments.
-Neither command enables the timer.
+From the Linux checkout run `./scripts/run_tests.sh`. The original
+`./scripts/run-tests.sh` spelling also works. All tests live in
+[the test directory](../scripts/tests/README.md). To run a subset, use
+`./scripts/run_tests.sh -k BackupTests` or `./scripts/run_tests.sh -k AdaptiveTests`.
+The runner creates a disposable configuration. It uses real local rclone
+transfers and simulated sensors, without starting any systemd jobs.
+The rate test needs loopback port 15572 free. Run it outside active transfers.
+Some cases deliberately trigger errors. Check the final unittest summary
+and exit status.

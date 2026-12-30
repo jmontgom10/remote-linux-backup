@@ -43,7 +43,7 @@ class Timers(TestCase):
                 self.assertFalse(schedule.owned(timer))
 
     def test_preview_and_selected_units_in_isolated_checkout(self):
-        # Only edit the disposable configuration created by run-tests.sh.
+        # Only edit the disposable configuration created by run_tests.sh.
         self.assertEqual(BASE,Path(os.environ['TMPDIR']))
         config = BASE/'backup.toml'
         saved = config.read_text()
