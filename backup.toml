@@ -6,10 +6,10 @@ destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK'
 
 [[pair]]
 enabled = true
-source = 'C:\Users\Jordan\Projects\pi-nas-backup\sample\notes'
-destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK/sample-notes'
+source = 'D:\test-backup-data\notes'
+destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK/test-backup-data/notes'
 
-[[pair]]
+[[pait]]
 enabled = true
-source = 'C:\Users\Jordan\Projects\pi-nas-backup\sample\photos'
-destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK/sample-photos'
+source = 'D:\test-backup-data\photos'
+destination = '/mnt/nas-storage/backups/MONTGOMERY-DESK/test-backup-data/photos'
