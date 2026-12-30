@@ -21,8 +21,11 @@ class AdaptiveTests(TestCase):
     def test_rising_thresholds_and_cutoff(self):
         controller = Controller()
         controller.update(55, 0)
-        controller.update(55, 60)
-        self.assertEqual(controller.update(55, 120)[0], 8)
+        self.assertEqual(controller.update(55, 60), (6, 'cool'))
+        # Each speed increase clears the cooldown. The next ten-second
+        # sample starts the new minute before we can reach the maximum.
+        self.assertEqual(controller.update(55, 70), (6, 'hold'))
+        self.assertEqual(controller.update(55, 130), (8, 'cool'))
         for temp, rate in [(60,6), (64,5), (67,4), (69,3), (71,2), (73,1)]:
             with self.subTest(celsius=temp):
                 self.assertEqual(controller.update(temp, 200), (rate, 'heat'))
