@@ -8,6 +8,26 @@ ssh.exe -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o C
 
 If the restricted shell cannot resolve pi-nas or reach SSH, request network access through the available approval mechanism and retry from Windows. Verify the returned host is pi-nas and the account is jordan before making changes. Keep host key checking enabled. Never print private keys or request passwords in chat. The key has forwarding and PTY allocation disabled. Use noninteractive commands and do not assume sudo access.
 
+# Key directories
+
+This project will be written on the `MONTGOMERY-DESK` Windows Desktop, then deployed on the `pi-nas` remote linux server. There are two directories where changes should be made.
+
+Windows Code Directory: `C:\Users\Jordan\Projects\pi-nas-backup\scripts`
+
+This is the directory where all functional code should be written, staged, committed, and pushed to the GitHub server.
+
+Windows Test Data Directory: `D:\test-backup-data`
+
+This is the directory where a small set of test data can be created and experimented with.
+
+Linux Working Directory: `/home/jordan/apps/linux-backup`
+
+This is the directory where you should issue a `git pull` command to fetch the latest changes. You should also run the scripts and commands and start services from this directory.
+
+Linux Test Backup Directory: `/mnt/nas-storage/backups/MONTGOMERY-DESK/test-backup-data`
+
+This is the directory where the Windows Test Data Directory should be mirrored.
+
 # Development cycle
 
 Follow these steps for implementing code changes:

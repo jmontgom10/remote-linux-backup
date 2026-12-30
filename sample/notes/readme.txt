@@ -1,1 +1,0 @@
-Second revision, after verification
