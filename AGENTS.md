@@ -38,3 +38,16 @@ Follow these steps for implementing code changes:
 4. Run whatever commands need to be run for testing.
 
 This will give me a clean, clearly documented, publicly accessible git repository I can deploy on *any* linux server.
+
+# Versioning rules
+
+As appropriate, update the version number in the `VERSION` file by these rules
+
+| Component   | Meaning                                         | Example         |
+|-------------|-------------------------------------------------|-----------------|
+| Major       | Breaking architectural or compatibility changes | `3.0.0`         |
+| Minor       | Backward-compatible functionality               | `2.1.0`         |
+| Patch       | Compatible bug fixes                            | `2.0.1`         |
+| Development | Unreleased functionality                        | `2.0.0-dev`     |
+| Revision    | Automatically advances with Git commits         | `rev.38`        |
+| Commit ID   | Identifies the exact source revision            | `gd65161220c70` |
