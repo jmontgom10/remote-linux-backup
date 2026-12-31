@@ -14,12 +14,14 @@ MODES = dict(copy='BASELINE COPY',sync='SYNC',verify='VERIFY',audit='SHA-256 AUD
 
 
 def clip(value,width):
+    """Sanitize terminal text and clip it to one cell."""
     # Never let a filename inject terminal commands or wrap the bottom row.
     text = ''.join(c if ' ' <= c <= '~' else '?' for c in str(value))
     return text if len(text)<=width else text[:max(0,width-3)]+'...'[:width]
 
 
 def size(n):
+    """Format a byte count in compact binary units."""
     if n is None:
         return '--'
     for suffix in 'BKMGTPE':
@@ -30,10 +32,12 @@ def size(n):
 
 
 def date(n):
+    """Render a local timestamp when available."""
     return time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(n)) if n else '--'
 
 
 def duration(n):
+    """Format a nonnegative time interval for a fixed-width column."""
     if n is None or n<0:
         return '--'
     h,r = divmod(int(n),3600)
@@ -41,27 +45,32 @@ def duration(n):
 
 
 def bar(n,total=100,width=20):
+    """Draw a bounded progress bar with an explicit unknown state."""
     pct = min(100,max(0,int(100*n/total))) if total and n is not None else None
     fill = int((pct or 0)*width/100)
     return '['+'#'*fill+'-'*(width-fill)+'] '+(f'{pct:3}%' if pct is not None else ' -- ')
 
 
 def section(text,width):
+    """Fill the available width with a labeled divider."""
     return ('--- '+text+' ').ljust(width,'-')
 
 
 def countdown(t,now):
+    """Describe a timer state or the wait until its next trigger."""
     if t['state']!='active':
         return 'Disabled' if t['enabled']=='disabled' else t['state'].capitalize()
     return duration(max(0,t['next']-now)) if t['next'] else 'Active'
 
 
 def schedule_name(expression):
+    """Abbreviate common schedules while preserving custom expressions."""
     return {'*-*-* *:00,30:00':'Every 30 min','Sun *-*-* 02:00:00':'Sun 02:00',
             None:'Every sync'}.get(expression,expression)
 
 
 def rate(n):
+    """Format a byte rate with explicit binary units."""
     # All transfer counters are bytes. Spell out binary units so a displayed
     # rate cannot be mistaken for megabits per second or decimal MB/s.
     if n is None:
@@ -73,6 +82,7 @@ def rate(n):
 
 
 def cells(values,widths,sep=' ',right=()):
+    """Fit values independently so long fields never shift later columns."""
     # Bound each cell independently before combining the columns. No field
     # can shift its neighbours, even for a long device name or file count.
     fields = []
@@ -83,10 +93,12 @@ def cells(values,widths,sep=' ',right=()):
 
 
 def table(values,widths,right=()):
+    """Indent a table row using the common left margin."""
     return ' '+cells(values,widths,right=right)
 
 
 def columns(w,*widths):
+    """Allocate unused terminal width to the flexible column."""
     # Allocate the remaining space to one flexible field. The leading
     # margin plus the single separators consume one cell per column.
     spare = w-len(widths)-sum(width for width in widths if width is not None)
@@ -97,6 +109,7 @@ LABEL_WIDTH = 15
 
 
 def field_rows(label,text,w):
+    """Wrap long values under one aligned label."""
     # All key/value rows, including continuations, share the same value
     # origin on both the summary and the scrollable detail pages.
     span = w-LABEL_WIDTH-2
@@ -106,6 +119,7 @@ def field_rows(label,text,w):
 
 
 def comparison_progress(a, now):
+    """Estimate remaining comparison time using only work since this restart."""
     # check --download accounts for both readers in the aggregate, but
     # each active file already reports one copy. Never halve per-file data.
     # A local SHA-256 pass has its own single-reader byte count.
@@ -126,8 +140,10 @@ def comparison_progress(a, now):
 
 
 def operation(s,w=79,expanded=False):
+    """Fit the current phase in five overview rows or expand paths on page 4."""
     a = s['live']
     def field(label,value):
+        """Fit a single labeled observation onto the overview."""
         return table((label,value),columns(w,LABEL_WIDTH,None))
     retry = s.get('retry')
     if retry:
@@ -158,14 +174,33 @@ def operation(s,w=79,expanded=False):
     first = (LABEL_WIDTH,left-LABEL_WIDTH-1)
     wide = (LABEL_WIDTH,left+group+len(gap)-LABEL_WIDTH-1)
     def metrics(label,value,key,reading,key2,reading2):
+        """Align three label and value groups across operation rows."""
         return ' '+gap.join((cells((label,value),first).ljust(left),
                              cells((key,reading),metric).ljust(group),
                              cells((key2,reading2),metric)))
     def progress(label,done,total,key,reading):
+        """Pair a progress bar with a right-hand metric."""
         return ' '+cells((label,bar(done,total)),wide).ljust(sum(wide)+1)+gap+cells((key,reading),metric)
 
     elapsed = duration(s['now']-a.get('start',s['now']))
     title = MODES.get(a['mode'],'WORKING')
+    stage = a.get('stage')
+    if stage:
+        # Inventory ETA covers this phase alone. The first batch has no
+        # throughput sample and Windows has not yet confirmed any filenames.
+        done,total = stage['done'],stage['total']
+        age = max(0,s['now']-stage['started'])
+        eta = age*(total-done)/done if total and 0<done<total else None
+        batch = f"{stage['batch']}/{stage['batches']}" if stage.get('batch') else '--'
+        name = stage.get('name') or '--'
+        label = 'Batch starts' if stage.get('batch') else 'Current file'
+        span = w-LABEL_WIDTH-2
+        short = '...'+name[-(span-3):] if len(name)>span else name
+        lines = [progress(title,done,total,'ETA',duration(eta)),
+                 field('Phase',stage['label']),
+                 metrics('Files',f"{done}/{total or '--'}",'Elapsed',elapsed,'Attempt',stage.get('attempt','--')),
+                 field('Batch',batch)]
+        return lines+(field_rows(label,name,w) if expanded else [field(label,short)])
     active = sorted(a.get('active',[]),key=lambda x:x.get('size') or 0,reverse=True)
     if a['mode'] in ('audit','verify') or a.get('duty') is not None:
         files = a.get('checks' if a['mode']=='verify' else 'compared',0)
@@ -211,6 +246,7 @@ def operation(s,w=79,expanded=False):
 
 
 def overview(s,w,h):
+    """Assemble the summary within the available terminal height."""
     cpu = s['health']
     temp = cpu['temperature']
     temperature = f'{temp:.1f} C' if temp is not None else 'N/A'
@@ -223,10 +259,12 @@ def overview(s,w,h):
     disk_count = min(len(s['devices']),2+extra//2)
     pair_count = min(len(s['pairs']),2+extra-max(0,disk_count-2))
     def heading(text,items,count,key):
+        """Indicate when more items can be found on the detail page."""
         more = len(items)-count
         return section(text+(f'  +{more} on [{key}]' if more else ''),w)
     disk_cols = columns(w,7,19,5,5,4,5,5,None)
     def storage(*values):
+        """Use the same column boundaries for disk values and headings."""
         return table(values,disk_cols,right=(2,3,4,5))
     lines += [heading('STORAGE DEVICES',s['devices'],disk_count,2),
               storage('Device','Model','Size','Free','Use%','Temp','SMART','Mountpoint')]
@@ -244,6 +282,7 @@ def overview(s,w,h):
     lines += ['']*(2-disk_count)
     pair_cols = columns(w,None,7,7,11,9,13)
     def dataset(*values):
+        """Align each dataset row with its header."""
         return table(values,pair_cols,right=(1,2,3))
     lines += [heading('BACKUP DATASETS',s['pairs'],pair_count,3),
               dataset('Source','Mirror','History','Files','Verified','Status')]
@@ -269,9 +308,11 @@ def overview(s,w,h):
 
 
 def details(s,page,w):
+    """Collect scrollable rows for the requested detail page."""
     # Keep long paths and device identifiers available on narrow screens.
     rows = []
     def field(label,text):
+        """Append wrapped text without losing the rest of the value."""
         rows.extend(field_rows(label,text,w))
     if page==2:
         for d in s['devices']:
@@ -325,7 +366,7 @@ def details(s,page,w):
         if comparing:
             if live.get('resumed_files'):
                 field('Reused',f"{live['resumed_files']:,} files | {size(live['resumed_bytes'])}")
-            if live.get('active') or live.get('checking'):
+            if not live.get('stage') and (live.get('active') or live.get('checking')):
                 field('Phase',live.get('phase','--'))
             done,total,_ = comparison_progress(live,s['now'])
             field('Remaining',size(total-done) if total is not None and done is not None else '--')
@@ -363,6 +404,7 @@ def details(s,page,w):
 
 
 def render(s,page=1,scroll=0,width=80,height=24):
+    """Build a bounded screen for the current page and scroll position."""
     w = width-1
     if w<79 or height<24:
         return [clip('Resize to 80x24 or press Q.',max(0,w))]
@@ -378,6 +420,7 @@ def render(s,page=1,scroll=0,width=80,height=24):
 
 
 def color(line):
+    """Select a terminal color for the meaning of a row."""
     if any(key in line for key in ('FAILED','MISSING','ERROR','MISMATCH','OFFLINE','WRONG UUID','CRITICAL')):
         return 1
     if line.startswith(' ! ') or any(key in line for key in ('BLOCKED','PENDING','INCOMPLETE','REDUCE','COOLDOWN')):
@@ -392,6 +435,7 @@ def color(line):
 
 
 def interactive(screen,monitor,args):
+    """Refresh the display and handle scrolling, page selection and exit."""
     try:
         curses.curs_set(0)
     except curses.error:
@@ -445,6 +489,7 @@ def interactive(screen,monitor,args):
 
 
 def main():
+    """Dispatch snapshot, JSON and interactive display modes."""
     parser = argparse.ArgumentParser(description='Read-only backup dashboard (80x24 or larger)')
     parser.add_argument('--interval',type=float,default=1,help='seconds between refreshes (default 1)')
     parser.add_argument('--no-color',action='store_true')

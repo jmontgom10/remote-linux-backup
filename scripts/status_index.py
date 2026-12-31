@@ -9,7 +9,9 @@ import telemetry
 
 
 def measure(path):
+    """Count logical bytes and files without following directory links."""
     def failed(error):
+        """Propagate read errors rather than recording a partial inventory."""
         raise error
     total = count = 0
     if path.exists():
@@ -22,6 +24,7 @@ def measure(path):
 
 
 def index():
+    """Seed status records for existing mirrors during installation."""
     # Validate disabled paths separately. A stale configuration must never
     # make an indexer walk outside the permitted root, even through a link.
     backup.drive()

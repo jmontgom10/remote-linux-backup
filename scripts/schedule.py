@@ -12,6 +12,7 @@ DEFAULT = '*-*-* *:00,30:00'
 
 
 def calendar(data):
+    """Read the sync schedule and apply the default only when absent."""
     # Only an absent section opts into compatibility mode. Reject misspelled
     # keys and blank values so a typo cannot silently select the old schedule.
     if 'schedule' not in data:
@@ -23,6 +24,7 @@ def calendar(data):
 
 
 def validate(value):
+    """Restrict calendar input to a single literal directive."""
     # Insert one literal directive. No control characters, continuation lines
     # or systemd specifier expansion may enter the privileged unit file.
     if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9 :*,./_+~-]+', value) or not value.strip():
@@ -31,6 +33,7 @@ def validate(value):
 
 
 def render(data, preview=False, audit=False):
+    """Validate the calendar with systemd and populate the chosen template."""
     # Let the installed systemd parse its own calendar dialect. This works
     # while the timer is disabled and does not start or change any service.
     if audit:
@@ -57,6 +60,7 @@ def render(data, preview=False, audit=False):
 
 
 def owned(path):
+    """Recognize managed templates without taking ownership of custom units."""
     # Support the exact previous release during upgrades. For current units
     # ignore only the calendar value, keeping the installer collision check
     # for custom services, added directives and unrelated timers.

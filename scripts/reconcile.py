@@ -14,6 +14,7 @@ from settings import REMOTE, CHECK_CALENDAR
 
 @contextmanager
 def file_list(names):
+    """Write an exact temporary path list and remove it after the operation."""
     # Raw lists treat spaces, leading # and wildcard characters literally.
     # An empty list must never turn into an unfiltered destructive operation.
     if not names or any('\n' in name or '\r' in name for name in names):
@@ -25,6 +26,7 @@ def file_list(names):
 
 
 def inventory(rc, source, expected):
+    """Reject a changed source and return folders to preserve during cleanup."""
     # Fetch folders too, so empty directories still present on Windows can
     # survive cleanup. Abort if even one file changed size, time or path.
     listing = json.loads(rc('lsjson', '-R', source, capture=True))
@@ -36,6 +38,7 @@ def inventory(rc, source, expected):
 
 
 def source_hashes(rc, source, names):
+    """Select local, Windows or SFTP hashing for the requested names."""
     if not source.startswith('desk:/'):
         return {n: moves.digest(moves.checked(Path(source), n)) for n in names}
     if REMOTE.get('track_moves', True):
@@ -53,6 +56,7 @@ def source_hashes(rc, source, names):
 
 
 def audit(rc, source, current, expected, existing):
+    """Compare shared contents and report differences without modifying either tree."""
     # This pass has no copy or delete step. Compare all shared paths even
     # when a new or missing file already proves the trees differ. A source
     # change during the scan must not be reported as a clean verification.
@@ -77,6 +81,7 @@ def audit(rc, source, current, expected, existing):
     completed = next_report = 0
 
     def report(block):
+        """Accumulate hash bytes while limiting dashboard writes on small files."""
         # Called from the hash loop. Publish at most once every two seconds
         # even if several thousand tiny files finish during that interval.
         nonlocal completed, offset, next_report
@@ -113,6 +118,7 @@ def audit(rc, source, current, expected, existing):
 
 
 def reconcile(rc, args, expected, removals):
+    """Copy changed files before removing only the explicitly approved paths."""
     _, source, current, *options = args
     if not expected or removals is None or removals.intersection(expected):
         raise RuntimeError('Missing or unsafe sync plan')

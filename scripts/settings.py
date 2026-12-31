@@ -20,6 +20,7 @@ if set(DATA) - {'schedule','integrity','deletion','dashboard'} != {'remote','sto
 
 
 def deletion_policy(data):
+    """Validate deletion limits or supply the compatibility defaults."""
     # Require the entire budget when supplied so a typo cannot widen it.
     policy = data.get('deletion', dict(percent=5, minimum=1, maximum=100))
     if (not isinstance(policy, dict) or set(policy) != {'percent','minimum','maximum'}
@@ -34,6 +35,7 @@ DELETION = deletion_policy(DATA)
 
 
 def integrity_calendar(data):
+    """Return the independent audit calendar or enable checks on every sync."""
     # Preserve full comparisons on older installations. A typo must not
     # silently switch off either the old checks or the scheduled audit.
     policy = data.get('integrity', {'mode':'every_sync'})

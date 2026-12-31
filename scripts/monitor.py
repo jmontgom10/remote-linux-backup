@@ -20,6 +20,7 @@ LABEL = dict(copy='COPYING', verify='VERIFYING', audit='AUDITING', sync='SYNCING
 
 
 def storage_thresholds(data):
+    """Validate disk usage thresholds before collecting readings."""
     # Interpret display policy only in the viewer. A typo here should
     # never prevent a scheduled backup from protecting the user's files.
     policy = data.get('dashboard',{})
@@ -32,10 +33,12 @@ def storage_thresholds(data):
 
 
 def storage_level(percent):
+    """Classify disk usage against configured thresholds."""
     return sum(percent>=limit for limit in storage_thresholds(DATA))
 
 
 def command(*args):
+    """Bound the wait for external status commands."""
     try:
         return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL,
                                        timeout=3, errors='replace').strip()
@@ -44,6 +47,7 @@ def command(*args):
 
 
 def value(path):
+    """Read an optional system value without requiring the device."""
     try:
         return Path(path).read_text().strip()
     except OSError:
@@ -51,6 +55,7 @@ def value(path):
 
 
 def epoch(text):
+    """Convert supported systemd timestamps to epoch seconds."""
     if text.startswith('@') and text[1:].isdigit():
         return int(text[1:])
     # Some systemd releases still format NextElapseUSecRealtime in the
@@ -71,6 +76,7 @@ def epoch(text):
 
 
 def services():
+    """Collect timer deadlines and job states without starting units."""
     fields = ('Id,ActiveState,UnitFileState,TimersCalendar,NextElapseUSecRealtime,'
               'ExecMainExitTimestamp,ExecMainStatus,Result,LastTriggerUSec')
     raw = command('systemctl','show','--timestamp=unix','-p',fields,
@@ -98,6 +104,7 @@ def services():
 
 
 def devices():
+    """Match configured mounts to block device identities."""
     # A partition inherits model and bus from its parent. Never report the
     # capacity of the underlying root filesystem when a USB disk is absent.
     try:
@@ -106,6 +113,7 @@ def devices():
         tree = {}
     nodes = {}
     def visit(node,model=None,bus=None,disk=None):
+        """Carry drive details through nested block devices."""
         model = node.get('model') or model
         bus = node.get('tran') or bus
         disk = disk or node.get('name')
@@ -139,6 +147,7 @@ SMART_CACHE = Path('/var/lib/linux-backup-smart/readings.json')
 
 
 def smart(row,cache,now):
+    """Merge cached SMART observations and flag stale readings."""
     # A remounted path must never inherit a previous disk's health. Only
     # expose fresh data in the live fields. Keep older samples for page 2.
     row.update(smart=None,temperature=None,smart_state='N/A',smart_details={})
@@ -160,6 +169,7 @@ def smart(row,cache,now):
 
 
 def smart_alerts(d):
+    """Report health failures and changes for one drive."""
     name = d.get('name',d['mount'])
     if d.get('smart') is False:
         yield f'FAILED SMART health: {name}'
@@ -185,6 +195,7 @@ def smart_alerts(d):
 
 
 def counters():
+    """Collect CPU and device counters for the next sample."""
     cpu = list(map(int,value('/proc/stat').splitlines()[0].split()[1:9]))
     rx = tx = 0
     for line in value('/proc/net/dev').splitlines()[2:]:
@@ -203,6 +214,7 @@ def counters():
 
 
 def health(before):
+    """Compute server health and rates relative to the previous sample."""
     now,total,idle,rx,tx,disk = current = counters()
     elapsed = max(.001,now-before[0])
     memory = {k:int(v)*1024 for k,v in re.findall(r'(MemTotal|MemAvailable):\s+(\d+)',value('/proc/meminfo'))}
@@ -223,6 +235,7 @@ def health(before):
 
 
 def datasets(data, live, mounted):
+    """Combine live and saved status without walking the mirror."""
     result = []
     for spec in DATA['pair']:
         root = ROOT/spec['destination']
@@ -267,7 +280,11 @@ def datasets(data, live, mounted):
 
 
 def warnings(snapshot):
+    """Prioritize missing progress so a persistent hold cannot hide a stall."""
     h = snapshot['health']
+    warning = telemetry.stalled(snapshot.get('live',{}),snapshot['now'])
+    if warning:
+        yield warning
     if snapshot.get('hold'):
         yield 'SYNC ON HOLD: inspect journalctl -u backup.service before restarting'
     if snapshot.get('retry'):
@@ -303,6 +320,7 @@ class Monitor:
     # Refresh expensive sources on their own clocks. The display loop never
     # opens an SSH connection, starts a unit or walks a mirror directory.
     def __init__(self):
+        """Initialize the observation cache and prior readings."""
         storage_thresholds(DATA)
         for key in ('hdd_warning_c','ssd_warning_c'):
             limit = DATA.get('dashboard',{}).get(key,50)
@@ -312,15 +330,18 @@ class Monitor:
         self.previous = counters()
 
     def get(self,key,ttl,read):
+        """Refresh observations after their lifetime expires."""
         now = time.monotonic()
         if key not in self.cache or now-self.cache[key][0] >= ttl:
             self.cache[key] = now,read()
         return self.cache[key][1]
 
     def sample(self,force=False):
+        """Join hardware, service and worker snapshots into a dashboard view."""
         if force:
             self.cache.clear()
         def metrics():
+            """Keep the preceding counters for interval rate calculations."""
             stats,self.previous = health(self.previous)
             return stats
         timers,jobs = self.get('services',10,services)

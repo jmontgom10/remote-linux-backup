@@ -247,6 +247,34 @@ be active while the hold prevents transfers. Inspect `backup-status` and
 `journalctl -u backup.service -n 60`. Run `stop-sync`, resolve the cause,
 then run `start-sync` to clear the hold and resume. Do not remove markers.
 
+### Reading verification startup progress
+
+On page 1, **Source listing** and **Mirror listing** gather filenames and
+sizes. No percentage is available until a listing returns. **Mirror metadata**
+reads local file identities. **Windows metadata** reads Windows change times
+when PowerShell is enabled. The worker repeats these checks at the end.
+The checkpoint first appears after initial metadata collection.
+
+During metadata collection, **Files** counts paths already processed in
+this phase. **Batch** and **Attempt** identify the request in flight.
+**Batch starts** names its first path. **ETA** covers the current phase
+and **Elapsed** covers the whole attempt. The percentage resets at a phase
+boundary. Byte progress and thermal duty appear during content comparison.
+
+The journal reports the first, every tenth and last Windows batch and any
+retries. Run `journalctl -fu backup-verify` during a manual check. After
+60 seconds without a counter or phase change, the guard and dashboard warn.
+Large files and slow listings can be quiet for a minute. A warning alone
+does not stop the job. Check for advancing counters before intervening.
+
+Windows metadata batches have a 90-second deadline. SHA-256 batches have
+one hour to accommodate large files. Each local SSH call allows another
+ten seconds. A timeout or recognized transient connection failure retries
+the affected batch twice, after two and five seconds. Missing files, rejected
+credentials or invalid replies require fixing the cause. If retries run out,
+review the journal and address the connection before restarting. New attempts
+refresh metadata even when saved file comparisons can be reused.
+
 ### Resuming verification
 
 For an interrupted manual baseline comparison, keep the timers stopped,

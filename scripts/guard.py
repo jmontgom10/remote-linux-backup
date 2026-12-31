@@ -10,10 +10,12 @@ import telemetry
 # exits unsuccessfully. systemd then stops remaining processes in the unit.
 # Hardware faults always end this invocation, including while waiting to retry.
 def check(ok, reason):
+    """Turn a violated hardware invariant into an immediate guard failure."""
     if not ok:
         raise SystemExit('FAILED guard: ' + reason)
 
 def output(*args):
+    """Read one hardware utility result within a bounded wait."""
     return subprocess.check_output(args, text=True, timeout=5).strip()
 
 # --- 2. Check current hardware conditions ---
@@ -21,6 +23,7 @@ def output(*args):
 # get_throttled describe current conditions. Upper historical bits may stay set
 # after a past event and should not block an otherwise healthy run.
 def sensors(log):
+    """Check current Pi temperature and power flags independently of the worker."""
     if not PI:
         return None, None
     temp = int(Path('/sys/class/thermal/thermal_zone0/temp').read_text())
@@ -37,6 +40,7 @@ def sensors(log):
 # the Pi, walk up the block device tree to include the USB device number when
 # available.
 def devices():
+    """Fingerprint mount instances and USB connections for later comparisons."""
     result = []
     for device in DEVICES:
         mount = device['mount']
@@ -73,10 +77,12 @@ FATAL = re.compile(r'^(ERROR|CRITICAL|FATAL|PANIC)\s*[: ]|Errors:\s+[1-9]')
 
 
 def timer_active(name):
+    """Check whether systemd currently has the named schedule armed."""
     return subprocess.run(['systemctl','is-active','--quiet',name],timeout=5).returncode==0
 
 
 def worker_args(args):
+    """Select scheduled behavior only for jobs associated with active timers."""
     # Manual, read-only, and approval commands keep their original gates.
     # A timer stays active while its oneshot is running, even over reboot.
     if args == ['sync'] and timer_active('backup.timer'):
@@ -87,6 +93,7 @@ def worker_args(args):
 
 
 def retry_delay(mode,status,network,attempt):
+    """Return the next permitted transport delay or decline another attempt."""
     if (mode in ('scheduled','copy','verify','initialize') and status == 1
             and network and attempt < len(RETRY_DELAYS)):
         return RETRY_DELAYS[attempt]
@@ -94,6 +101,7 @@ def retry_delay(mode,status,network,attempt):
 
 
 def guard(args):
+    """Supervise the worker, kernel stream and hardware throughout retries."""
     sel = selectors.DefaultSelector()
     kernel = subprocess.Popen(['journalctl','-k','-f','-n','0','-o','cat','--no-pager'],
                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -104,6 +112,7 @@ def guard(args):
     os.environ['RCLONE_LOW_LEVEL_RETRIES']='1'
     config = CONFIG.read_bytes()
     def launch():
+        """Start a worker only while the configuration and kernel watcher are intact."""
         check(CONFIG.read_bytes()==config,'Configuration changed during retry')
         check(kernel.poll() is None,'kernel monitor unavailable')
         process = subprocess.Popen(['python3','-u',str(Path(__file__).with_name('backup.py')),*args],
@@ -111,6 +120,7 @@ def guard(args):
         sel.register(process.stdout,selectors.EVENT_READ,'copy')
         return process
     job = launch()
+    warned = None
     attempt = 0
     retry_at = None
     network = permanent = False
@@ -191,11 +201,21 @@ def guard(args):
         if now >= poll:
             sensors(now>=report)
             check(devices()==original,'USB devices changed')
+            # This independent loop can still warn when the worker is
+            # blocked inside an SSH call. Warn once per period of inactivity.
+            if retry_at is None:
+                live = telemetry.read(telemetry.LIVE)
+                if live.get('pid')==job.pid:
+                    warning = telemetry.stalled(live,time.time())
+                    if warning and warned!=live.get('progress_at'):
+                        print('WARNING:',warning,flush=True)
+                        warned = live['progress_at']
             poll = now+3
             if now>=report:
                 report += 30
 
 def supervise(args):
+    """Keep safety holds across timer invocations and clean up retry state."""
     # Persist a safety hold across timer ticks and reboots. Only an
     # explicit stop-sync / start-sync cycle clears it after inspection.
     scheduled = args[0]=='scheduled'

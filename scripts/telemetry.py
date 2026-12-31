@@ -13,9 +13,11 @@ STATE = Path('/var/lib/linux-backup/status.json')
 LIVE = Path('/run/linux-backup/live.json')
 _active = None
 _lock = threading.RLock()
+STALL_SECONDS = 60
 
 
 def read(path):
+    """Return a snapshot dictionary or an empty fallback for unreadable data."""
     try:
         data = json.loads(path.read_text())
         return data if isinstance(data, dict) else {}
@@ -24,6 +26,7 @@ def read(path):
 
 
 def save(path, data):
+    """Replace a private snapshot atomically without making reporting mandatory."""
     # Replace a complete private snapshot in one rename. Status reporting
     # is best effort: a full state volume must never abort a guarded copy.
     tmp = None
@@ -41,13 +44,43 @@ def save(path, data):
 
 
 def update(**fields):
+    """Publish a snapshot while separating real progress from heartbeats."""
     with _lock:
         if _active is not None:
-            _active.update(fields, updated=time.time())
+            now = time.time()
+            # Sensor updates and repeated stats can continue indefinitely
+            # during a stall. Only changed work counters advance this clock.
+            counters = ('phase','bytes','checks','compared','comparison_bytes','transfers')
+            if any(k in fields and fields[k]!=_active.get(k) for k in counters):
+                _active['progress_at'] = now
+            _active.update(fields, updated=now)
             save(LIVE, _active)
 
 
+def stage(label, done=0, total=None, started=None, name=None, **details):
+    """Expose inventory progress without borrowing comparison byte counters."""
+    if _active is None:
+        return
+    now = time.time()
+    started = now if started is None else started
+    previous = _active.get('stage') or {}
+    # Retrying a batch is not progress. Keep the timestamp until another
+    # batch completes, or until the worker enters a different stage.
+    changed = previous.get('started')!=started or previous.get('done')!=done
+    progress = now if changed else _active.get('progress_at',now)
+    update(phase=label,progress_at=progress,
+           stage=dict(label=label,done=done,total=total,started=started,name=name,**details))
+
+
+def stalled(live, now):
+    """Return a warning after a minute without reported work, never kill a job."""
+    age = int(now-live.get('progress_at',now))
+    if age>=STALL_SECONDS:
+        return f"No reported progress for {age}s during {live.get('phase','operation')}"
+
+
 def record(event):
+    """Store recent events and retain each operation's last successful time."""
     # The worker holds the global run lock. Keep the latest success for
     # each operation separately so a busy sync timer cannot evict a weekly
     # audit or a one-time baseline from the last-success display.
@@ -73,6 +106,7 @@ def record(event):
 
 @contextmanager
 def operation(root, identity, mode):
+    """Scope live reporting and final outcome recording to one supervised pair."""
     global _active
     # Only instrument real supervised jobs. Review, dry runs and unit tests
     # outside a service cannot alter the server's status records.
@@ -105,15 +139,18 @@ def operation(root, identity, mode):
 
 
 def enabled():
+    """Return whether a supervised job is currently publishing observations."""
     return _active is not None
 
 
 def inventory(listing):
+    """Record logical mirror bytes and file count from the existing inventory."""
     if _active is not None:
         update(size=sum(v[0] for v in listing.values()), files=len(listing), measured=time.time())
 
 
 def archive_size(history):
+    """Refresh retained byte totals only after the archive generation changes."""
     # Scan only on a new archive generation or expiry. The dashboard never
     # walks the trees. Do not follow links or report partial sizes as zero.
     if _active is None:
@@ -125,6 +162,7 @@ def archive_size(history):
             update(history=previous['history'], archive_stamp=stamp)
             return
         def failed(error):
+            """Reject incomplete directory totals if any subtree cannot be read."""
             raise error
         total = sum((Path(folder)/name).lstat().st_size
                     for folder,_,names in os.walk(history,onerror=failed) for name in names)
@@ -134,6 +172,7 @@ def archive_size(history):
 
 
 def log_line(line):
+    """Translate selected rclone JSON fields into safe dashboard observations."""
     # Accept only selected rclone fields. In particular never store command
     # lines, SSH settings or control endpoint credentials.
     item = json.loads(line)
@@ -168,6 +207,7 @@ def log_line(line):
 
 
 def spawn(cmd, **kwargs):
+    """Start a child with an independent status pipe in supervised operations."""
     # A dedicated pipe drains JSON independently of the ten-second thermal
     # controller. No network endpoint is exposed to the dashboard.
     if _active is None:
@@ -183,6 +223,7 @@ def spawn(cmd, **kwargs):
     proc = subprocess.Popen([*cmd,'--use-json-log','--log-level','INFO','--stats','2s'],
                             stderr=subprocess.PIPE, **kwargs)
     def drain():
+        """Consume stderr until EOF without competing with the match stream."""
         with proc.stderr:
             for line in proc.stderr:
                 try:
@@ -195,6 +236,7 @@ def spawn(cmd, **kwargs):
 
 
 def finish(proc):
+    """Wait for both process exit and the last buffered status record."""
     status = proc.wait()
     if hasattr(proc,'reporter'):
         proc.reporter.join()

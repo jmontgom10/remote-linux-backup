@@ -20,6 +20,7 @@ from reconcile import reconcile, audit
 # Check the shape of every entry, even disabled ones. Only enabled entries need
 # valid paths on this installation.
 def pairs():
+    """Validate all configured pairs and return enabled destinations in order."""
     data = DATA
     selected = []
     for p in data['pair']:
@@ -68,9 +69,11 @@ def pairs():
 # path. Its location supplies the destination identity. This is a record of a
 # past check, not a checksum of the current contents.
 def identity(src):
+    """Bind baseline approval to the Windows host, account and source."""
     return json.dumps([REMOTE['host'],REMOTE['user'],src])
 
 def needs_initialization(root,src):
+    """Distinguish a pending baseline from a conflicting or unsafe marker."""
     # Only an absent marker means "new or interrupted". A different host,
     # account or source might be a configuration mistake. Never erase that
     # evidence or merge a second source into an established mirror on startup.
@@ -94,16 +97,19 @@ def needs_initialization(root,src):
 
 
 def ready(root,src):
+    """Require matching verification before allowing changes to the mirror."""
     require(not needs_initialization(root,src),f'Verify {root} first')
 
 
 def pending_pairs(selected):
+    """Check the whole plan before writing to any destination."""
     # Materialize the whole plan first. A conflict in the last pair must
     # stop startup before even the first unverified destination is created.
     return [(root,src) for root,src in selected if needs_initialization(root,src)]
 
 
 def initialize(selected):
+    """Copy and verify pending pairs without propagating deletions."""
     # Caller owns the run lock across both phases of every new pair. Reuse
     # the manual non-deleting copy and full comparison, including their
     # hardware protection, history and marker rules. Never call sync here.
@@ -117,6 +123,7 @@ def initialize(selected):
 
 
 def scheduled(selected):
+    """Finish pending baselines before synchronizing established pairs."""
     # The caller owns the global run lock. Verify every pending baseline
     # before authorizing any mirror deletions. A freshly verified tree
     # already matches Windows, so skip its redundant second transfer.
@@ -131,6 +138,7 @@ def scheduled(selected):
             run(root,src,'sync')
 
 def require(ok, message):
+    """Abort the operation when a safety invariant fails."""
     if not ok:
         raise RuntimeError(message)
 
@@ -139,6 +147,7 @@ def require(ok, message):
 # exact mount point and UUID match before opening any lock or creating
 # directories on the destination.
 def drive(mount=MOUNT, expected=UUID):
+    """Confirm that the expected filesystem occupies the mountpoint."""
     actual = subprocess.check_output(['findmnt','-nro','UUID','--mountpoint',str(mount)],text=True)
     require(expected and actual.strip() == expected, 'Wrong drive')
 
@@ -147,6 +156,7 @@ def drive(mount=MOUNT, expected=UUID):
 # inventories, dry runs and local tests use a plain subprocess. Capture stdout
 # only for JSON inventories and let stderr reach the service journal.
 def rc(*args, capture=False, inventory=None, removals=None, stdout=None):
+    """Route sync through reconciliation and other commands to rclone."""
     # A mirror is a compound operation. Never let a fresh, unrestricted
     # source listing decide which existing files may be removed.
     if args[0] == 'sync':
@@ -155,6 +165,7 @@ def rc(*args, capture=False, inventory=None, removals=None, stdout=None):
 
 
 def rclone(*args, capture=False, stdout=None):
+    """Select the protected Pi controller or a plain subprocess as appropriate."""
     if PI and args[0] in ('check','hashsum') and '--download' in args and '--dry-run' not in args:
         from adaptive import verify
         return verify(['rclone','--config','/dev/null','--retries','1',
@@ -178,6 +189,7 @@ def rclone(*args, capture=False, stdout=None):
 # Index relative names with size and timestamp. Only move candidates need
 # a content hash. Normal comparisons remain rclone's responsibility.
 def files(path):
+    """Index relative file paths by size and modification timestamp."""
     listing = rc('lsjson','-R','--files-only',path,capture=True)
     return {item['Path']: (item['Size'], item['ModTime']) for item in json.loads(listing)}
 
@@ -186,6 +198,7 @@ def files(path):
 # file can carry a timestamp years older than its deletion. Leave symlinks and
 # unrecognized names alone. Only successful syncs call this function.
 def expire(history):
+    """Remove old archive generations only after the retention window."""
     for folder in history.iterdir():
         if folder.is_symlink() or not folder.is_dir():
             continue
@@ -208,6 +221,7 @@ class Busy(BlockingIOError):
 
 
 def acquire(lock):
+    """Take an exclusive lock without queuing behind another operation."""
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -215,10 +229,12 @@ def acquire(lock):
 
 
 def budget(count):
+    """Clamp the permitted deletion count to the configured bounds."""
     return min(DELETION['maximum'], max(DELETION['minimum'], count * DELETION['percent'] // 100))
 
 
 def review_id(root, src, incoming, existing, planned, removals):
+    """Bind a one-time review token to both trees and the proposed removals."""
     # Include both inventories, verified moves and local file identities.
     # A replacement with the same name, size and timestamp still invalidates
     # the review. No persistent permission is left for future timer runs.
@@ -228,11 +244,13 @@ def review_id(root, src, incoming, existing, planned, removals):
 
 
 def run(root, src, mode, approval=None):
+    """Record a single pair's outcome including exceptions and interruptions."""
     with telemetry.operation(root, identity(src), mode):
         return process_pair(root, src, mode, approval)
 
 
 def process_pair(root, src, mode, approval):
+    """Hold the pair lock through inventory, checks, changes and publication."""
     require(root.resolve() == root and root.is_dir(), 'Invalid destination')
     with (root/'.lock').open('a') as lock:
         acquire(lock)
@@ -262,12 +280,15 @@ def process_pair(root, src, mode, approval):
         # intended change was to remove everything. For 30 existing files the
         # limit is one. Replacing a file at the same path does not count as a
         # removal.
+        telemetry.stage('Source listing')
         incoming = files(src)
         require(incoming, 'Empty source')
+        telemetry.stage('Mirror listing')
         if mode == 'audit':
             # Do not create mirror directories, expire history or change
             # the baseline marker during an independent integrity check.
             local = files(current)
+            telemetry.update(stage=None)
             telemetry.inventory(local)
             differences = audit(rclone, src, current, incoming, local)
             if differences:
@@ -277,6 +298,7 @@ def process_pair(root, src, mode, approval):
             current.mkdir(exist_ok=True)
             history.mkdir(exist_ok=True)
         existing = files(current)
+        telemetry.update(stage=None)
         telemetry.inventory(existing)
         limit = budget(len(existing))
         missing = existing.keys() - incoming.keys()
@@ -347,6 +369,7 @@ def process_pair(root, src, mode, approval):
 # the environment so subprocesses can use the desk alias without a shared rclone
 # configuration. Disable remote shell commands on Windows.
 def main(mode, token=None):
+    """Validate the invocation, configure SFTP and serialize the selected plan."""
     os.umask(0o077)
     require(mode in ('copy','verify','sync','audit','ready','list','preview','review','approve',
                      'plan-init','initialize','scheduled','scheduled-audit'),'Invalid mode')
@@ -423,6 +446,7 @@ def main(mode, token=None):
 
 
 def execute(mode, *args):
+    """Translate known safety outcomes into distinct service exit codes."""
     # Only known, expected conditions get dedicated statuses. A checksum
     # mismatch, transport failure or unexpected I/O error remains a failure.
     try:

@@ -45,6 +45,26 @@ without usable progress, on reported errors and at the end of the byte pass.
 Resumed bytes count toward completion but are excluded from the rate used
 for ETA. Only the normal verification checks can authorize a baseline.
 
+### Windows inventory and checksum requests
+
+`moves.batches` limits each request to 250 paths and 64 KiB on the wire,
+including JSON escaping, Base64 padding and a newline. PowerShell reads
+one line so it can start before the SSH input stream closes. Only fixed code
+appears in the command. Each complete reply must have one indexed record
+per path in order. Only validated batches enter the in-memory result.
+
+The Windows worker starts a .NET timer before reading input. The timer
+exits that worker with code 124 after 90 seconds for metadata or 3,600
+seconds for hashing. The Linux caller uses a slightly longer subprocess
+deadline to kill and reap a stuck SSH client. The remote timer remains
+independent if the local worker is stopped. It cannot clean up old sessions
+started by earlier releases. Both PowerShell paths require `Add-Type`.
+
+Inventory progress is independent of comparison counters. The status file
+tracks the last change in work separately from its last refresh. Sensor
+heartbeats and retries of the same batch leave that timestamp unchanged.
+The supervisor warns once per stalled interval while hardware checks continue.
+
 ### Baseline checkpoints
 
 [checkpoints.py](../scripts/checkpoints.py) runs under the existing locks.

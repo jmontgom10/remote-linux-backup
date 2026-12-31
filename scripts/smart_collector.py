@@ -24,6 +24,7 @@ COUNTERS = {'reallocated','reallocation_events','pending','uncorrectable','crc_e
 
 
 def bridge(name):
+    """Identify the USB bridge associated with a block device."""
     # Match the nearest USB device, never the powered hub above it.
     for parent in (Path('/sys/class/block')/name).resolve().parents:
         if (parent/'idVendor').exists():
@@ -32,6 +33,7 @@ def bridge(name):
 
 
 def targets(tree, allowed):
+    """Select physical drives for enrolled mounted filesystems."""
     # Device letters can change after reconnect. Resolve only direct disks
     # and their partitions, and require BOTH the enrolled mount and UUID.
     # Never accept a device path or smartctl argument from configuration.
@@ -50,6 +52,7 @@ def targets(tree, allowed):
 
 
 def parse(report, status):
+    """Convert a SMART report and its exit bits into health observations."""
     # smartctl returns a bitmask. Health failures intentionally have nonzero
     # status and useful JSON. A sleeping disk has no current measurements.
     messages = report.get('smartctl',{}).get('messages',[])
@@ -80,6 +83,7 @@ def parse(report, status):
 
 
 def probe(name):
+    """Run a bounded device query without intentionally waking standby disks."""
     try:
         usb = bridge(name)
         driver = BRIDGES.get(usb,'auto')
@@ -93,6 +97,7 @@ def probe(name):
 
 
 def collect(tree, allowed, previous, now):
+    """Refresh enrolled devices while retaining relevant sample history."""
     readings, sampled = {}, {}
     for mount,uuid,name,tag,rotating in targets(tree,allowed):
         if name not in sampled:
@@ -123,6 +128,7 @@ def collect(tree, allowed, previous, now):
 
 
 def main():
+    """Publish hardware observations for the unprivileged dashboard."""
     allowed = json.loads(ALLOW.read_text())
     tree = json.loads(subprocess.check_output(
         ['/usr/bin/lsblk','-J','-o','NAME,TYPE,MOUNTPOINT,UUID,SERIAL,MODEL,ROTA'],timeout=10))

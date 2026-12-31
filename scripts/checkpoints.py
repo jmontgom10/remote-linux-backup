@@ -47,7 +47,7 @@ public static class FileSnapshot {
     }
 }
 '@
-    $bytes = [Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())
+    $bytes = [Convert]::FromBase64String([Console]::In.ReadLine())
     $paths = ConvertFrom-Json -InputObject ([Text.Encoding]::UTF8.GetString($bytes))
     $i = 0
     foreach ($p in $paths) {
@@ -68,11 +68,13 @@ public static class FileSnapshot {
 
 
 def fingerprints(pair, source, current, incoming, existing):
+    """Bind each reusable match to both current file identities and the pair."""
     # A saved line identifies one particular comparison, not just a name
     # or a position in a listing. A rename, replacement, or different pair
     # must never inherit that file's credit. Linux ctime catches edits even
     # when an application restores mtime. SFTP exposes only size and mtime.
     def local(base, name):
+        """Reject links and special files before trusting filesystem metadata."""
         path = moves.checked(base, name)
         if not stat.S_ISREG(path.lstat().st_mode):
             raise RuntimeError(f'Expected regular file: {name!r}')
@@ -81,7 +83,10 @@ def fingerprints(pair, source, current, incoming, existing):
     windows = source.startswith('desk:/')
     # Validate every path before handing any input to Windows.
     mirror = {}
-    for name in incoming:
+    started = time.time()
+    for index,name in enumerate(incoming):
+        if index%250==0:
+            telemetry.stage('Mirror metadata',index,len(incoming),started,name)
         if '\n' in name or '\r' in name or (windows and ('\\' in name or ':' in name)):
             raise RuntimeError('Unsafe verification filename')
         mirror[name] = local(current,name)
@@ -94,10 +99,12 @@ def fingerprints(pair, source, current, incoming, existing):
         remote = stamps.get(name) if windows else local(Path(source), name)
         record = [prefix, name, incoming[name], remote, existing[name], mirror[name]]
         result[name] = hashlib.sha256(json.dumps(record).encode()).hexdigest()
+    telemetry.update(stage=None)
     return result
 
 
 def load(path):
+    """Read complete receipts only from a private, single-link regular file."""
     # Only read our own private regular file. A torn last line cannot
     # match a complete fingerprint. Never follow a redirected checkpoint.
     if path.is_symlink():
@@ -115,6 +122,7 @@ def load(path):
 
 @contextmanager
 def matches(path, keys, reused):
+    """Provide rclone a pipe and require one full match per outstanding file."""
     # Compact the old checkpoint atomically, discarding all stale entries.
     # The open descriptor continues to refer to this exact inode after the
     # rename. Only the worker writes it. rclone sends names through a pipe.
@@ -133,6 +141,7 @@ def matches(path, keys, reused):
         reader,writer = os.pipe()
 
         def receive():
+            """Drain matches concurrently so stdout cannot block the comparer."""
             # --match emits a line only after comparing a complete file.
             # Flush to the kernel immediately and periodically sync to disk.
             # A sudden power loss may repeat recent work. Never infer success
@@ -168,6 +177,7 @@ def matches(path, keys, reused):
 
 
 def compare(rc, listing, pair, source, current, incoming, existing):
+    """Verify outstanding files, then revalidate both complete inventories."""
     # A filtered check cannot detect destination-only files. Require full
     # inventories before selecting the outstanding paths and again before
     # the caller publishes .verified. Never authorize an empty source.
@@ -200,7 +210,9 @@ def compare(rc, listing, pair, source, current, incoming, existing):
             rc(*args,stdout=output)
 
     telemetry.update(phase='Rechecking inventories',active=[])
+    telemetry.stage('Final inventories')
     if (listing(source)!=incoming or listing(current)!=existing or
             fingerprints(pair,source,current,incoming,existing)!=keys):
         raise moves.SourceChanged('Verification inventory changed during comparison')
+    telemetry.update(stage=None,phase='Final checks complete')
     path.unlink()

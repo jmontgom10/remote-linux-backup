@@ -18,6 +18,7 @@ MIB = 1024**2
 
 class Controller:
     def __init__(self):
+        """Initialize the conservative starting band with no cooling credit."""
         self.index = 2
         self.cool = None
 
@@ -25,6 +26,7 @@ class Controller:
     # of clock corrections and lets tests run a minute of cooldown without
     # sleeping.
     def update(self, temp, now):
+        """Return the current transfer ceiling and reason for any change."""
         check(0 < temp < 75, f'CPU {temp} C')
         target = bisect.bisect_right(LIMITS,temp)
         reason = 'hold'
@@ -59,11 +61,13 @@ class Verification:
     period = 0.5
 
     def __init__(self):
+        """Create a fresh comparison budget shared across successive file reads."""
         self.control = Controller()
         self.sample_at = self.log_at = 0
         self.started = None
 
     def sample(self, force=False):
+        """Refresh the duty target and publish temperature decisions when due."""
         now = time.monotonic()
         if not force and now < self.sample_at:
             return
@@ -79,6 +83,7 @@ class Verification:
             self.log_at = now + 30
 
     def digest(self, path, report=None):
+        """Read SHA-256 blocks inside the shared work and rest budget."""
         # One instance spans the batch. Opening another small file must not
         # reset either the work budget or the minute of cooling. Check between
         # blocks too, so a single multi-gigabyte file can slow down mid-read.
@@ -104,6 +109,7 @@ class Verification:
 
 
 def verify(cmd, capture=False, stdout=None):
+    """Pace a comparison child and preserve its status and selected output."""
     # Keep rclone's full byte comparison and exit status. Only pause this
     # child, never the independent guard or its kernel monitoring. Spool
     # SFTP-only hash lists so a full stdout pipe cannot stall the child.
@@ -144,6 +150,7 @@ def verify(cmd, capture=False, stdout=None):
 # password limits access to this process's local control endpoint. Keep the
 # credential in the child environment and out of the logged command line.
 def transfer(cmd, simulate=False):
+    """Supervise a single rclone transfer through its private control endpoint."""
     password = secrets.token_hex(24)
     env = dict(os.environ,RCLONE_RC_USER='local',RCLONE_RC_PASS=password)
     auth = base64.b64encode(('local:'+password).encode()).decode()
@@ -152,6 +159,7 @@ def transfer(cmd, simulate=False):
     # connection on every exit. A bad response must stop the transfer rather
     # than leave it running at an unconfirmed speed.
     def rpc(method, **params):
+        """Send one authenticated loopback request with a bounded wait."""
         conn = http.client.HTTPConnection('127.0.0.1',15572,timeout=4)
         try:
             conn.request('POST','/core/'+method,json.dumps(params),
