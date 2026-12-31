@@ -65,7 +65,7 @@ and the optional manual copy workflow.
 | ./scripts/preview.sh | Simulate a copy without transferring content |
 | start-backup | Start or resume a background copy without removing destination-only files |
 | stop-backup | Stop a copy or verification |
-| start-backup --verify | Compare the full contents of both sides after copying |
+| start-backup --verify | Start or resume a full baseline comparison at file boundaries |
 | start-sync --once | Initialize pending pairs, then run one mirror pass without enabling timers |
 | start-sync --check-once | Run a read-only SHA-256 audit without enabling timers |
 | start-sync --schedule | Preview the configured calendars without enabling them |
@@ -102,6 +102,10 @@ It never repairs files or changes verification markers.
 A missed timer tick can cause immediate execution on activation.
 Recognized connection failures get three retries after 1, 5 and 15 minutes.
 See [automatic recovery](doc/users-guide.md#automatic-recovery) for safety holds.
+After an interruption, repeat `start-backup --verify` with timers stopped.
+Unchanged completed matches in the interrupted pair can be reused. A file
+in progress starts over. See [resuming verification](doc/users-guide.md#resuming-verification).
+
 Copy and verification never enable scheduling. Stop both jobs before editing
 settings or pulling updates. Reverify after changing source identity or paths.
 

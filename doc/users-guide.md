@@ -194,7 +194,7 @@ start-sync
 Use `start-sync --once` instead if you want a single real sync without
 enabling timers. Both commands can start large transfers immediately.
 Keep Windows awake. Scheduled startup runs in the background and returns
-when systemd accepts the request. A full check reads all source bytes again
+when systemd accepts the request. A fresh full check reads all source bytes
 even with periodic audits configured. Watch `backup-status` or
 `journalctl -fu backup.service`. For `--once`, keep the command running
 and follow initialization with `journalctl -fu backup-initialize`.
@@ -246,6 +246,35 @@ worker failure, the guard puts synchronization on hold. The timer can still
 be active while the hold prevents transfers. Inspect `backup-status` and
 `journalctl -u backup.service -n 60`. Run `stop-sync`, resolve the cause,
 then run `start-sync` to clear the hold and resume. Do not remove markers.
+
+### Resuming verification
+
+For an interrupted manual baseline comparison, keep the timers stopped,
+make sure the source is available and stable, then repeat
+`start-backup --verify`. You can use `stop-backup` to pause a manual run.
+Neither command changes the scheduling safety hold. Resolve any hardware
+fault before retrying. For automatic initialization the same checkpoint
+is used after the normal non-deleting copy step.
+
+* The pair's private `.verify-progress` file sits beside `current` and
+  `history`. A completed match is reusable after a stop, timeout or reboot.
+  An interrupted file starts over, even if it was 99% complete. Sudden
+  power loss may cost the most recent matches.
+* The journal reports how many files and bytes were reused. Page 1 shows
+  **VERIFY RESUMED** and includes previous matches. Page 4 gives the reused
+  counts. Elapsed time and the ETA rate refer to the current attempt.
+* Replaced or changed files lose credit. Missing, extra or differently sized
+  files prevent success. No partial checkpoint authorizes synchronization.
+  On success the checkpoint is removed. A new explicit verification checks
+  successful pairs afresh, including earlier pairs in a multi-pair manual run.
+* Keep the source stable. With `track_moves = true`, the Windows account
+  needs permission to use PowerShell `Add-Type` for a read-only filesystem
+  change-time query. With SFTP only, source changes that preserve size and
+  modification time can escape detection during resume. If you suspect such
+  edits, with all jobs and timers stopped move **only** `.verify-progress`
+  out of that pair's directory and run a fresh comparison.
+* Checkpoints apply to baseline verification. Scheduled SHA-256 audits
+  start fresh. Jobs interrupted before this feature have no checkpoint.
 
 ### Optional manual copy and verification
 
@@ -402,7 +431,7 @@ the timer disabled and run `start-sync --once` as needed.
 | Command | When to use it |
 | --- | --- |
 | `start-backup` | Start or resume a copy of every enabled pair. No automatic verification or timer activation. |
-| `start-backup --verify` | Start a separate background comparison. A fresh copy or verification clears prior approval for each processed pair. |
+| `start-backup --verify` | Start or resume a separate background comparison. A fresh copy or verification clears prior approval for each processed pair. |
 | `stop-backup` | Interrupt the baseline copy or verification. Does not disable the sync timer. |
 | `start-sync --once` | Initialize pending pairs and wait for one real mirror pass, including eligible deletions. Leaves timers unchanged. |
 | `start-sync --check-once` | Run one read-only audit, leaving both timers unchanged. |
@@ -639,7 +668,7 @@ explains the thresholds and cooldown.
 ### Temperature-controlled verification
 
 With `monitor.raspberry_pi = true`, no extra setting is needed. Baseline
-verification still reads both copies in full. Scheduled audits, every-sync
+verification reads both copies in full across attempts. Scheduled audits, every-sync
 checks and move detection also pace SHA-256 work performed on the Pi.
 PowerShell hashing on Windows runs independently.
 
@@ -653,7 +682,7 @@ of cooling before each increase. Look for `Verification CPU=` in the journal.
 
 At 75°C or an active power fault the guard still stops the job. An interrupted
 baseline remains unverified. Leave the safety hold in place while investigating.
-After the fault is resolved, a new verification must complete from the beginning.
+After the fault is resolved, resume the baseline with `start-backup --verify`.
 
 ## Restore a file
 

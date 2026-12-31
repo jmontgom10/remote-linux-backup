@@ -135,7 +135,8 @@ class SyncPolicy(Sandbox):
             rc.assert_not_called()
 
     def test_interrupted_verification_revokes_previous_success(self):
-        with patch.object(backup,'files',return_value={'a':(1,'')}), patch.object(
+        (self.current/'a').write_bytes(b'x')
+        with patch.dict(backup.REMOTE,track_moves=False), patch.object(backup,'files',return_value={'a':(1,'')}), patch.object(
                 backup,'rc',side_effect=subprocess.CalledProcessError(1,'check')):
             with self.assertRaises(subprocess.CalledProcessError):
                 backup.run(self.root,self.src,'verify')

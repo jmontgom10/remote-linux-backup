@@ -103,13 +103,13 @@ class Verification:
                     report(len(block))
 
 
-def verify(cmd, capture=False):
+def verify(cmd, capture=False, stdout=None):
     # Keep rclone's full byte comparison and exit status. Only pause this
     # child, never the independent guard or its kernel monitoring. Spool
     # SFTP-only hash lists so a full stdout pipe cannot stall the child.
     control = Verification()
     control.sample()
-    with TemporaryFile(mode='w+t', encoding='utf-8') if capture else nullcontext() as output:
+    with TemporaryFile(mode='w+t', encoding='utf-8') if capture else nullcontext(stdout) as output:
         proc = telemetry.spawn(cmd, stdout=output)
         try:
             while proc.poll() is None:

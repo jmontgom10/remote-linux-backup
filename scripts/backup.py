@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE, DELETION
 import moves
+import checkpoints
 import telemetry
 from reconcile import reconcile, audit
 
@@ -145,20 +146,20 @@ def drive(mount=MOUNT, expected=UUID):
 # Live Pi transfers and comparisons need the feedback loop. Import it here so
 # inventories, dry runs and local tests use a plain subprocess. Capture stdout
 # only for JSON inventories and let stderr reach the service journal.
-def rc(*args, capture=False, inventory=None, removals=None):
+def rc(*args, capture=False, inventory=None, removals=None, stdout=None):
     # A mirror is a compound operation. Never let a fresh, unrestricted
     # source listing decide which existing files may be removed.
     if args[0] == 'sync':
         return reconcile(rclone, args, inventory, removals)
-    return rclone(*args, capture=capture)
+    return rclone(*args, capture=capture, stdout=stdout)
 
 
-def rclone(*args, capture=False):
+def rclone(*args, capture=False, stdout=None):
     if PI and args[0] in ('check','hashsum') and '--download' in args and '--dry-run' not in args:
         from adaptive import verify
         return verify(['rclone','--config','/dev/null','--retries','1',
                        '--checkers','1','--stats','0' if capture else '1m',
-                       '--stats-log-level','NOTICE',*args], capture=capture)
+                       '--stats-log-level','NOTICE',*args], capture=capture, stdout=stdout)
     if PI and args[0] in ('copy','sync') and str(args[1]).startswith('desk:/') and '--dry-run' not in args:
         from adaptive import transfer
         return transfer(['rclone','--config','/dev/null','--retries','1',
@@ -168,7 +169,7 @@ def rclone(*args, capture=False):
         '--transfers','2','--checkers','4','--stats','0' if capture else '1m','--stats-log-level','NOTICE',
         *args]
     if not capture and args[0] in ('copy','sync','check') and '--dry-run' not in args:
-        status = telemetry.finish(telemetry.spawn(cmd))
+        status = telemetry.finish(telemetry.spawn(cmd,stdout=stdout))
         if status:
             raise subprocess.CalledProcessError(status,cmd)
         return
@@ -331,13 +332,7 @@ def process_pair(root, src, mode, approval):
                     telemetry.inventory(existing | incoming)
                     telemetry.archive_size(history)
             else:
-                # rclone discovers files as it goes. Its totalBytes can
-                # describe just the current queue, even near the start of
-                # a long run. Freeze the full source inventory for the ETA.
-                telemetry.update(common=len(incoming), checks=0,
-                                 comparison_total=sum(size for size,_ in incoming.values()),
-                                 comparison_started=time.time())
-                rc('check',src,current,'--download')
+                checkpoints.compare(rc,files,[identity(src),UUID],src,current,incoming,existing)
                 # Publish the marker atomically. A power failure during
                 # verification must leave a recognizable pending baseline.
                 from tempfile import NamedTemporaryFile

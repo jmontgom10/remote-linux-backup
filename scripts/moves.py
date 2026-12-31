@@ -54,10 +54,16 @@ try {
 
 
 def windows_hashes(source, names):
+    return windows_query(source, names, HASH_SCRIPT)
+
+
+def windows_query(source, names, script):
+    # Both the hash and change-time readers return one numbered 64-hex
+    # record per path. Only fixed scripts are encoded into the SSH command.
     base = source.removeprefix('desk:/').replace('/', chr(92))
     paths = [base + chr(92) + name.replace('/', chr(92)) for name in names]
     payload = base64.b64encode(json.dumps(paths).encode()) + b'\n'
-    program = base64.b64encode(HASH_SCRIPT.encode('utf-16le')).decode()
+    program = base64.b64encode(script.encode('utf-16le')).decode()
     cmd = [
         'ssh', '-F', '/dev/null', '-T', '-oBatchMode=yes', '-oIdentitiesOnly=yes',
         '-oStrictHostKeyChecking=yes', '-oConnectTimeout=10',
@@ -74,14 +80,14 @@ def windows_hashes(source, names):
         lines = (error.stdout or b'').splitlines()
         match = re.fullmatch(rb'MISSING ([0-9]+)', lines[-1]) if lines else None
         if error.returncode == 42 and match and int(match[1]) < len(names):
-            raise SourceChanged(f'Source disappeared during hashing: {names[int(match[1])]!r}') from None
-        raise RuntimeError(f'Windows checksum request failed (SSH exit {error.returncode}). Check connectivity and file access.') from None
+            raise SourceChanged(f'Source disappeared: {names[int(match[1])]!r}') from None
+        raise RuntimeError(f'Windows file query failed (SSH exit {error.returncode}). Check connectivity and file access.') from None
     lines = reply.stdout.decode('ascii').splitlines()
     result = {}
     for i, (name, line) in enumerate(zip(names, lines, strict=True)):
         match = re.fullmatch(str(i) + r' ([0-9A-F]{64})', line)
         if not match:
-            raise ValueError('Invalid Windows hash response')
+            raise ValueError('Invalid Windows file query response')
         result[name] = match[1].lower()
     return result
 

@@ -42,7 +42,32 @@ every two seconds during hashing. The total covers shared paths on the mirror.
 Both estimates divide remaining bytes by the average rate for the pass,
 including cooling pauses. ETA stays blank during the first ten seconds,
 without usable progress, on reported errors and at the end of the byte pass.
-Only the normal verification checks can authorize a baseline.
+Resumed bytes count toward completion but are excluded from the rate used
+for ETA. Only the normal verification checks can authorize a baseline.
+
+### Baseline checkpoints
+
+[checkpoints.py](../scripts/checkpoints.py) runs under the existing locks.
+The worker fingerprints each path using the comparison format version, pair
+identity, storage UUID, destination, both inventories and local device, inode,
+size, mtime and ctime. PowerShell-enabled Windows sources also supply creation,
+write and change times and length through a numbered metadata query over SSH.
+SFTP-only sources expose size and mtime. The SHA-256 fingerprint identifies
+metadata and is not a content digest or a defense against a malicious writer.
+
+At each attempt the worker atomically compacts the private `.verify-progress`
+file to matching records. A pipe reader consumes complete `--match -` lines
+from rclone, appending one fingerprint for each expected match. The writer
+syncs on receipt after ten seconds and when the pipe closes. Torn records
+cannot match. No dashboard statistic grants credit. If all records survived a
+failed run, the smallest file is checked again to require a clean child exit.
+
+When reusing files, `--files-from-raw` restricts the full byte comparison to
+the remaining paths. Both trees must agree on names and sizes before filtering.
+The job requires a complete report, a successful child exit and fresh matching
+inventories and fingerprints before deleting the checkpoint and publishing
+`.verified`. An interruption between those last steps can require a fresh pass.
+Neither a partial checkpoint nor a failed comparison opens the sync gate.
 
 ### SMART collection boundary
 

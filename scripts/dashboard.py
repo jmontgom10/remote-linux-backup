@@ -111,16 +111,17 @@ def comparison_progress(a, now):
     # A local SHA-256 pass has its own single-reader byte count.
     total = a.get('comparison_total')
     done = a.get('comparison_bytes')
-    if a['mode']=='verify' and a.get('bytes') is not None:
-        done = a['bytes']//2
+    credit = a.get('resumed_bytes',0)
+    if a['mode']=='verify' and (credit or a.get('bytes') is not None):
+        done = credit + (a.get('bytes') or 0)//2
     eta = None
     if total and done is not None:
         done = min(total,max(0,done))
         # Use the pass average, including thermal rests. Wait for a useful
         # sample and avoid promising completion during final validation.
         age = now-a.get('comparison_started',now)
-        if age>=10 and 0<done<total and not a.get('errors'):
-            eta = age*(total-done)/done
+        if age>=10 and credit<done<total and not a.get('errors'):
+            eta = age*(total-done)/(done-credit)
     return done,total,eta
 
 
@@ -168,6 +169,9 @@ def operation(s,w=79,expanded=False):
     active = sorted(a.get('active',[]),key=lambda x:x.get('size') or 0,reverse=True)
     if a['mode'] in ('audit','verify') or a.get('duty') is not None:
         files = a.get('checks' if a['mode']=='verify' else 'compared',0)
+        if a.get('resumed_files'):
+            files = (files or 0)+a['resumed_files']
+            title = 'VERIFY RESUMED'
         duty = f"{a['duty']}%" if a.get('duty') is not None else '--'
         done,total,eta = comparison_progress(a,s['now'])
         # Count fallback covers zero-byte trees and older worker snapshots.
@@ -319,6 +323,8 @@ def details(s,page,w):
         comparing = live.get('mode') in ('audit','verify')
         window = live.get('window_seconds')
         if comparing:
+            if live.get('resumed_files'):
+                field('Reused',f"{live['resumed_files']:,} files | {size(live['resumed_bytes'])}")
             if live.get('active') or live.get('checking'):
                 field('Phase',live.get('phase','--'))
             done,total,_ = comparison_progress(live,s['now'])
