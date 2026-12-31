@@ -150,6 +150,21 @@ class StoragePlanTests(TestCase):
         with self.assertRaisesRegex(ValueError,'insufficient'):
             checks.capacity(dict(plan.storage[0],minimum_free_gib=2**50))
 
+    def test_capacity_checks_systemd_writable_root_and_preinstall_parent(self):
+        """The unit grants writes to the storage root inside a read-only mount."""
+        device = self.data['storage'][0]
+        mount,root = Path(device['mount']),Path(device['root'])
+        with patch.object(checks.os,'statvfs',wraps=os.statvfs) as probe:
+            checks.capacity(device)
+            probe.assert_called_once_with(mount)
+            root.mkdir()
+            checks.capacity(device)
+            probe.assert_called_with(root)
+        with patch.object(checks.os,'statvfs') as probe:
+            probe.return_value.f_flag = os.ST_RDONLY
+            with self.assertRaisesRegex(ValueError,'read-only'):
+                checks.capacity(device)
+
     def test_legacy_conversion_does_not_overwrite_or_enroll_extra(self):
         old = tomllib.loads((settings.BASE/'backup.example.toml').read_text())
         old['pair'][0]['destination'] = 'notes'
@@ -179,6 +194,7 @@ class StoragePlanTests(TestCase):
         self.data['monitor']['raspberry_pi'] = False
         (self.base/'backup.toml').write_text(config.render(parse(self.data)))
         shutil.copytree(settings.BASE/'scripts',self.base/'scripts')
+        shutil.copytree(settings.BASE/'systemd',self.base/'systemd')
         # No remote commands, service activation or production mount access.
         # The physical-device checks have dedicated fault tests above.
         code = """
@@ -195,8 +211,11 @@ with patch.object(backup,'drive'):
         backup.initialize([(root,str(source))])
         assert (root/'current/file').read_text()==str(i)
         assert settings.owner(root)['uuid'] in (root/'.verified').read_text()
+        # The dashboard looks up the configured Windows identity. Stand in
+        # for that identity only after checking the local copy's real marker.
+        (root/'.verified').write_text(backup.identity(src,root))
 rows=monitor.datasets({}, {}, {settings.STORAGES[1]['mount']})
-assert rows[0]['state']=='OFFLINE' and rows[1]['state']!='OFFLINE'
+assert [row['state'] for row in rows]==['OFFLINE','VERIFIED'],rows
 """
         subprocess.run([sys.executable,'-c',code],cwd=self.base,check=True,
                        env=dict(os.environ,PYTHONPATH=str(self.base/'scripts')))

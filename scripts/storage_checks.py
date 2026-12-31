@@ -86,7 +86,14 @@ def inspect(plan, mounts, disks):
 
 def capacity(device, additional=0):
     """Reserve the configured headroom on the filesystem that will receive the data."""
-    fs = os.statvfs(device['mount'])
+    # ProtectSystem=strict makes the parent mount read-only while
+    # ReadWritePaths grants access to the storage root. Before installation
+    # that root may still be absent, so probe its closest existing ancestor.
+    target = Path(device['root'])
+    mount = Path(device['mount'])
+    while target != mount and mount in target.parents and not target.exists():
+        target = target.parent
+    fs = os.statvfs(target)
     free = fs.f_bavail*fs.f_frsize
     require(not fs.f_flag & os.ST_RDONLY and free>0 and
             free>=device['minimum_free_gib']*1024**3+additional and
