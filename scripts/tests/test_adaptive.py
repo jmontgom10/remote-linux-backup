@@ -104,7 +104,7 @@ class VerificationTests(TestCase):
         for mode in ('verify','audit'):
             live = dict(mode=mode,duty=35,thermal='REDUCE',checks=3,compared=3,common=4)
             rows = dashboard.operation(dict(live=live,now=0))
-            self.assertIn('75%',rows[0])
+            self.assertIn('75.0%',rows[0])
             self.assertIn('35%',rows[1])
             self.assertIn('REDUCE',rows[1])
             self.assertEqual(len(rows),5)

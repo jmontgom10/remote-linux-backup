@@ -47,10 +47,36 @@ class Dashboard(TestCase):
                 self.assertTrue(all(len(r)<w and r.isascii() and r.isprintable() for r in rows))
         rows = dashboard.render(data)
         self.assertEqual([i for i,r in enumerate(rows) if r.startswith('---')],[2,5,9,13,19])
-        self.assertIn('25%',rows[14])
-        self.assertIn('66%',rows[18])
+        self.assertIn('25.0%',rows[14])
+        self.assertIn('66.7%',rows[18])
         self.assertIn('Quit',rows[-1])
         self.assertIn('Resize',dashboard.render(data,width=40)[0])
+
+    def test_progress_tenths_preserve_endpoints_and_column_width(self):
+        total = 240*1024**3
+        cases = [(None,'--'),(0,'0.0%'),(1,'<0.1%'),(2*1024**3,'0.8%'),
+                 (total-1,'99.9%'),(total,'100.0%'),(total+1,'100.0%')]
+        for done,expected in cases:
+            meter = dashboard.bar(done,total,precise=True)
+            self.assertEqual(meter[-6:].strip(),expected)
+            self.assertEqual(len(meter),29)
+            self.assertEqual(meter.count('#')==20,expected=='100.0%')
+        self.assertTrue(dashboard.bar(0,0,precise=True).endswith('--'))
+        self.assertTrue(dashboard.bar(25).endswith(' 25%'))
+
+    def test_resumed_progress_on_both_pages(self):
+        data = self.snapshot()
+        data['live'] = dict(mode='verify',resumed_files=400,resumed_bytes=871495170,
+                            bytes=136744143238,comparison_total=257828055429,
+                            checks=10369,common=29938,active=[
+                            dict(name='project.aup3',size=415563776,bytes=255848448)])
+        for page in (1,4):
+            rows = dashboard.render(data,page,width=80,height=24)
+            overall = next(row for row in rows if 'VERIFY RESUMED' in row)
+            single = next(row for row in rows if '61.6%' in row)
+            self.assertIn('26.9%',overall)
+            self.assertEqual(overall.index('ETA'),single.index('Size'))
+            self.assertTrue(all(len(row)<80 for row in rows))
 
     def test_wrong_uuid_and_missing_mount_never_report_root_capacity(self):
         tree = {'blockdevices':[dict(name='sdx',model='Sample',children=[
@@ -74,13 +100,13 @@ class Dashboard(TestCase):
                             active=[dict(name='folder/'+'x'*90+'/song.aup3',bytes=80,size=100)])
         rows = dashboard.render(data)
         self.assertEqual(len(rows),24)
-        for i,tokens in [(14,['25%','ETA','00:06:00']),(15,['250B/1000B','65%']),
+        for i,tokens in [(14,['25.0%','ETA','00:06:00']),(15,['250B/1000B','65%']),
                          (16,['1/50','Elapsed','00:02:10']),(17,['song.aup3']),
-                         (18,['80%','80B/100B'])]:
+                         (18,['80.0%','80B/100B'])]:
             for token in tokens:
                 self.assertIn(token,rows[i])
         details = '\n'.join(dashboard.details(data,4,79))
-        for token in ('folder/','song.aup3','80%','750B'):
+        for token in ('folder/','song.aup3','80.0%','750B'):
             self.assertEqual(details.count(token),1)
 
     def test_audit_progress_has_separate_clock_and_single_reader(self):
@@ -88,7 +114,7 @@ class Dashboard(TestCase):
                     comparison_bytes=100,bytes=9999,checking='archive.bin',
                     common=4,compared=2,mismatches=1)
         rows = dashboard.operation(dict(live=live,now=100))
-        self.assertIn('25%',rows[0])
+        self.assertIn('25.0%',rows[0])
         self.assertIn('00:01:00',rows[0])
         self.assertIn('100B/400B',rows[1])
         self.assertIn('archive.bin',rows[3])
@@ -150,7 +176,7 @@ class Dashboard(TestCase):
             dict(name='largest/'+('x'*100)+'/end.bin',size=100,bytes=78),
             dict(name='second.bin',size=50,bytes=12)])
         text = '\n'.join(dashboard.details(data,4,79))
-        for token in ('largest/','end.bin','78%','second.bin','24%'):
+        for token in ('largest/','end.bin','78.0%','second.bin','24.0%'):
             self.assertEqual(text.count(token),1)
         self.assertNotIn('Progress',text)
 

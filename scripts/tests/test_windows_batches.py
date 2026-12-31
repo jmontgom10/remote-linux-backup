@@ -97,7 +97,7 @@ class WindowsBatches(TestCase):
             telemetry.stage('Windows metadata',250,500,0,'next',batch=2,batches=2,attempt=2)
             self.assertIn('65s',telemetry.stalled(state,75))
             rows = dashboard.operation(dict(now=75,live=state))
-            for i,token in enumerate(('50%','Windows metadata','250/500','2/2','next')):
+            for i,token in enumerate(('50.0%','Windows metadata','250/500','2/2','next')):
                 self.assertIn(token,rows[i])
                 self.assertLessEqual(len(rows[i]),79)
             telemetry.stage('Windows metadata',500,500,0)

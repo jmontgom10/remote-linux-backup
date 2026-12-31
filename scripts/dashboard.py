@@ -44,11 +44,24 @@ def duration(n):
     return f'{h//24}d {h%24:02}h' if h>=24 else f'{h:02}:{r//60:02}:{r%60:02}'
 
 
-def bar(n,total=100,width=20):
-    """Draw a bounded progress bar with an explicit unknown state."""
-    pct = min(100,max(0,int(100*n/total))) if total and n is not None else None
-    fill = int((pct or 0)*width/100)
-    return '['+'#'*fill+'-'*(width-fill)+'] '+(f'{pct:3}%' if pct is not None else ' -- ')
+def bar(n,total=100,width=20,*,precise=False):
+    """Keep resource meters compact and show tenths for operation progress."""
+    fill = 0
+    label = '--'
+    if n is not None and total and total>0:
+        done = min(total,max(0,n))
+        fill = int(done*width//total)
+        if precise:
+            # Round integer byte and file counts to the nearest tenth.
+            # Reserve both endpoints for actual zero and completion, even
+            # when only a single byte separates the counts.
+            tenths = (2000*done+total)//(2*total)
+            if done<total:
+                tenths = min(tenths,999)
+            label = '<0.1%' if done and not tenths else f'{tenths/10:.1f}%'
+        else:
+            label = f'{int(100*done/total)}%'
+    return '['+'#'*fill+'-'*(width-fill)+'] '+label.rjust(6 if precise else 4)
 
 
 def section(text,width):
@@ -180,7 +193,7 @@ def operation(s,w=79,expanded=False):
                              cells((key2,reading2),metric)))
     def progress(label,done,total,key,reading):
         """Pair a progress bar with a right-hand metric."""
-        return ' '+cells((label,bar(done,total)),wide).ljust(sum(wide)+1)+gap+cells((key,reading),metric)
+        return ' '+cells((label,bar(done,total,precise=True)),wide).ljust(sum(wide)+1)+gap+cells((key,reading),metric)
 
     elapsed = duration(s['now']-a.get('start',s['now']))
     title = MODES.get(a['mode'],'WORKING')

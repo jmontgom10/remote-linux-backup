@@ -592,7 +592,7 @@ change flags a new observation without attributing a cause.
 | Display | Meaning |
 | --- | --- |
 | PASS / FAIL | Current SMART health result |
-| SLEEP | Standby detected. The previous dated sample remains on page 2. |
+| SLEEP | The last poll reported standby or sleep. A disk that has since resumed work may still show SLEEP until the next poll. Page 2 shows the poll and last successful reading times. |
 | STALE | Last poll older than 11 minutes or the system clock moved backward |
 | WARN / ERROR | Partial response or unsuccessful query. Check the service journal. |
 | N/A | No enrolled reading, unsupported device or inaccessible cache |
@@ -620,6 +620,10 @@ can briefly exceed the displayed cap when the cap changes or data arrives
 in bursts. Page 4 shows the sampling interval. Other transfers show rclone's
 estimate. Rates use binary bytes per second (1 MiB/s = 1,048,576 bytes/s).
 The first adaptive reading stays blank until a full sample is available.
+
+Operation and file progress on pages 1 and 4 display tenths of a percent.
+`<0.1%` means work has started but rounds below the first tenth. Incomplete
+work never rounds up to `100.0%`. A missing total appears as `--`.
 
 During baseline verification, page 1 shows a byte-based progress bar and
 ETA for the current pair. **Compared** counts each byte once across the two
