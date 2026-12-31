@@ -102,9 +102,16 @@ def stamp(path):
     return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
 
 
-def digest(path):
+def digest(path, report=None):
     with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+        if report is None:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+        # Audits report progress inside long files even without Pi sensors.
+        result = hashlib.sha256()
+        while block := stream.read(256 * 1024):
+            result.update(block)
+            report(len(block))
+        return result.hexdigest()
 
 
 def batch_digest():

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -61,6 +62,69 @@ class Dashboard(TestCase):
         usage.assert_not_called()
         self.assertEqual([d['state'] for d in devices],['WRONG UUID','MISSING'])
         self.assertEqual(devices[0]['model'],'Sample')
+
+    def test_verification_counts_each_byte_once_and_uses_full_inventory(self):
+        data = self.snapshot()
+        data['now'] = 130
+        # rclone sees only a small queue and accounts for both readers.
+        # The file counters, on the other hand, already describe one side.
+        data['live'] = dict(mode='verify',start=0,comparison_started=10,
+                            comparison_total=1000,bytes=500,totalBytes=510,eta=1,
+                            checks=1,common=50,duty=65,thermal='HOLD',
+                            active=[dict(name='folder/'+'x'*90+'/song.aup3',bytes=80,size=100)])
+        rows = dashboard.render(data)
+        self.assertEqual(len(rows),24)
+        for i,tokens in [(14,['25%','ETA','00:06:00']),(15,['250B/1000B','65%']),
+                         (16,['1/50','Elapsed','00:02:10']),(17,['song.aup3']),
+                         (18,['80%','80B/100B'])]:
+            for token in tokens:
+                self.assertIn(token,rows[i])
+        details = '\n'.join(dashboard.details(data,4,79))
+        for token in ('folder/','song.aup3','80%','750B'):
+            self.assertEqual(details.count(token),1)
+
+    def test_audit_progress_has_separate_clock_and_single_reader(self):
+        live = dict(mode='audit',start=0,comparison_started=80,comparison_total=400,
+                    comparison_bytes=100,bytes=9999,checking='archive.bin',
+                    common=4,compared=2,mismatches=1)
+        rows = dashboard.operation(dict(live=live,now=100))
+        self.assertIn('25%',rows[0])
+        self.assertIn('00:01:00',rows[0])
+        self.assertIn('100B/400B',rows[1])
+        self.assertIn('archive.bin',rows[3])
+        self.assertIn('Diffs',rows[2])
+
+    def test_eta_unknown_during_warmup_empty_inventory_errors_and_overrun(self):
+        live = dict(mode='verify',comparison_started=0,comparison_total=100,bytes=50)
+        for now,changes in [(5,{}),(30,{'bytes':None}),(30,{'bytes':0}),
+                            (30,{'comparison_total':0}),(30,{'errors':1}),(30,{'bytes':220})]:
+            with self.subTest(now=now,changes=changes):
+                data = dict(live=live | changes,now=now)
+                rows = dashboard.operation(data)
+                self.assertEqual(len(rows),5)
+                self.assertRegex(rows[0],r'ETA +--')
+        self.assertEqual(dashboard.comparison_progress(live | dict(bytes=220),30)[:2],(100,100))
+
+    def test_audit_reports_progress_inside_large_files(self):
+        src = self.root/'source'
+        dest = self.root/'dest'
+        src.mkdir()
+        dest.mkdir()
+        (src/'sample').write_bytes(b'a' * 600000)
+        for mode in ('copy','verify'):
+            backup.run(dest,str(src),mode)
+        event = telemetry.read(telemetry.STATE)['pairs'][str(dest)]['latest']
+        self.assertEqual(event['comparison_total'],600000)
+        samples = []
+        def observe(**fields):
+            if fields.get('active'):
+                samples.append(fields['active'][0])
+        with patch('reconcile.time',wraps=time) as clock, \
+                patch.object(telemetry,'update',side_effect=observe):
+            clock.monotonic.side_effect = iter(range(0,100,3))
+            backup.run(dest,str(src),'audit')
+        self.assertTrue(any(f['name']=='sample' and 0<f['bytes']<600000 for f in samples))
+        self.assertEqual(samples[-1]['bytes'],600000)
 
     def test_transfer_columns_and_units_stay_fixed(self):
         for width in (79,119):

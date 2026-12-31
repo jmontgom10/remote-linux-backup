@@ -331,7 +331,12 @@ def process_pair(root, src, mode, approval):
                     telemetry.inventory(existing | incoming)
                     telemetry.archive_size(history)
             else:
-                telemetry.update(common=len(incoming), checks=0)
+                # rclone discovers files as it goes. Its totalBytes can
+                # describe just the current queue, even near the start of
+                # a long run. Freeze the full source inventory for the ETA.
+                telemetry.update(common=len(incoming), checks=0,
+                                 comparison_total=sum(size for size,_ in incoming.values()),
+                                 comparison_started=time.time())
                 rc('check',src,current,'--download')
                 # Publish the marker atomically. A power failure during
                 # verification must leave a recognizable pending baseline.

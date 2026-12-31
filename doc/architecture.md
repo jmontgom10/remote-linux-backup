@@ -27,6 +27,23 @@ archive sizes refresh after generation changes. No credentials are recorded.
 Status files include paths and are retained on uninstall. Jobs can continue
 if writing the status snapshot fails.
 
+For baseline verification, the worker saves the source inventory byte total
+and start time before launching the comparison. The dashboard halves the
+aggregate rclone `check --download` byte counter because it measures reads
+on both sides. Per-file bytes from `transferring` already describe one side.
+The queue total and ETA from rclone can cover only the files discovered so far
+and are ignored for verification. The display bounds progress at the inventory
+size. Retries or changes during comparison can distort this estimate.
+
+For independent audits, the mirror pass starts its own clock after source
+hashing. The SHA-256 reader reports block lengths without rereading files.
+Snapshots include the current filename, offset and aggregate bytes at most
+every two seconds during hashing. The total covers shared paths on the mirror.
+Both estimates divide remaining bytes by the average rate for the pass,
+including cooling pauses. ETA stays blank during the first ten seconds,
+without usable progress, on reported errors and at the end of the byte pass.
+Only the normal verification checks can authorize a baseline.
+
 ### SMART collection boundary
 
 `backup-smart.timer` runs a separate oneshot every ten minutes. Installation

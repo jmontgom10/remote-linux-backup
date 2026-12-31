@@ -105,6 +105,25 @@ def field_rows(label,text,w):
             for i in range(0,len(text),span)]
 
 
+def comparison_progress(a, now):
+    # check --download accounts for both readers in the aggregate, but
+    # each active file already reports one copy. Never halve per-file data.
+    # A local SHA-256 pass has its own single-reader byte count.
+    total = a.get('comparison_total')
+    done = a.get('comparison_bytes')
+    if a['mode']=='verify' and a.get('bytes') is not None:
+        done = a['bytes']//2
+    eta = None
+    if total and done is not None:
+        done = min(total,max(0,done))
+        # Use the pass average, including thermal rests. Wait for a useful
+        # sample and avoid promising completion during final validation.
+        age = now-a.get('comparison_started',now)
+        if age>=10 and 0<done<total and not a.get('errors'):
+            eta = age*(total-done)/done
+    return done,total,eta
+
+
 def operation(s,w=79,expanded=False):
     a = s['live']
     def field(label,value):
@@ -146,25 +165,30 @@ def operation(s,w=79,expanded=False):
 
     elapsed = duration(s['now']-a.get('start',s['now']))
     title = MODES.get(a['mode'],'WORKING')
-    if a['mode'] in ('audit','verify') or a.get('duty') is not None:
-        done = a.get('checks' if a['mode']=='verify' else 'compared',0)
-        duty = f"{a['duty']}%" if a.get('duty') is not None else '--'
-        count = f"{done}/{a.get('common','--')}"
-        if a['mode']=='audit':
-            count += f" | Mismatches {a.get('mismatches',0)}"
-        return [progress(title,done,a.get('common'),'Elapsed',elapsed),
-                metrics('Phase',a.get('phase','--'),'Duty',duty,'Thermal',a.get('thermal','--')),
-                field('Compared',count),
-                field('Current file',a.get('checking','--')),field('Destination',a.get('root','--'))]
-
-    adaptive = a.get('limit') is not None
-    speed = a.get('measured_bps') if adaptive else a.get('speed')
-    lines = [progress(title,a.get('bytes'),a.get('totalBytes'),'ETA',duration(a.get('eta'))),
-             metrics('Transferred',f"{size(a.get('bytes'))}/{size(a.get('totalBytes'))}",
-                     'Speed',rate(speed),'Limit',rate(a.get('limit'))),
-             metrics('Files',f"{a.get('transfers',0)}/{a.get('totalTransfers','--')}",
-                     'Elapsed',elapsed,'Thermal',a.get('thermal','N/A'))]
     active = sorted(a.get('active',[]),key=lambda x:x.get('size') or 0,reverse=True)
+    if a['mode'] in ('audit','verify') or a.get('duty') is not None:
+        files = a.get('checks' if a['mode']=='verify' else 'compared',0)
+        duty = f"{a['duty']}%" if a.get('duty') is not None else '--'
+        done,total,eta = comparison_progress(a,s['now'])
+        # Count fallback covers zero-byte trees and older worker snapshots.
+        amount,goal = (done,total) if total else (files,a.get('common'))
+        lines = [progress(title,amount,goal,'ETA',duration(eta)),
+                 metrics('Compared',size(done)+'/'+size(total),'Duty',duty,'Thermal',a.get('thermal','--')),
+                 metrics('Files',f"{files}/{a.get('common','--')}",'Elapsed',elapsed,
+                         'Diffs' if a['mode']=='audit' else 'Errors',
+                         a.get('mismatches' if a['mode']=='audit' else 'errors',0))]
+        if not active and a.get('checking'):
+            active = [dict(name=a['checking'])]
+        if not active:
+            return lines+[field('Phase',a.get('phase','--')),field('Current file','--')]
+    else:
+        adaptive = a.get('limit') is not None
+        speed = a.get('measured_bps') if adaptive else a.get('speed')
+        lines = [progress(title,a.get('bytes'),a.get('totalBytes'),'ETA',duration(a.get('eta'))),
+                 metrics('Transferred',f"{size(a.get('bytes'))}/{size(a.get('totalBytes'))}",
+                         'Speed',rate(speed),'Limit',rate(a.get('limit'))),
+                 metrics('Files',f"{a.get('transfers',0)}/{a.get('totalTransfers','--')}",
+                         'Elapsed',elapsed,'Thermal',a.get('thermal','N/A'))]
     # The summary shows the largest transfer. Page 4 expands the same
     # rows in place, once for each file, with no second progress list.
     for f in (active if expanded else active[:1]) or [{}]:
@@ -172,7 +196,11 @@ def operation(s,w=79,expanded=False):
         if not expanded and len(active)>1:
             label = f'Current (+{len(active)-1})'
         path = f.get('name') or a.get('phase','--')
-        lines.extend(field_rows(label,path,w) if expanded else [field(label,path)])
+        # Keep the filename visible when a deep directory would consume
+        # the entire overview. Page 4 always wraps the original full path.
+        span = w-LABEL_WIDTH-2
+        short = '...'+path[-(span-3):] if len(path)>span else path
+        lines.extend(field_rows(label,path,w) if expanded else [field(label,short)])
         amount = size(f.get('bytes'))+'/'+size(f.get('size'))
         lines.append(progress('File',f.get('bytes'),f.get('size'),'Size',amount))
     return lines
@@ -287,16 +315,24 @@ def details(s,page,w):
                 field('Protected',name)
     elif page==4:
         rows.extend(operation(s,w,expanded=True))
-        window = s['live'].get('window_seconds')
-        if window:
+        live = s['live']
+        comparing = live.get('mode') in ('audit','verify')
+        window = live.get('window_seconds')
+        if comparing:
+            if live.get('active') or live.get('checking'):
+                field('Phase',live.get('phase','--'))
+            done,total,_ = comparison_progress(live,s['now'])
+            field('Remaining',size(total-done) if total is not None and done is not None else '--')
+        elif window:
             field('Speed window',f'{window:.1f} s average | Limit is the current cap')
         elif s['live'].get('speed') is not None and s['live'].get('limit') is None:
             field('Speed source','rclone estimate')
         field('Destination',s['live'].get('root','--'))
         field('Updated',date(s['live'].get('updated')))
-        if 'totalBytes' in s['live'] and s['live']['totalBytes']:
+        if not comparing and s['live'].get('totalBytes'):
             field('Remaining',size(max(0,s['live']['totalBytes']-(s['live'].get('bytes') or 0))))
-        field('Errors',s['live'].get('errors','--'))
+        if live.get('mode')!='verify':
+            field('Errors',s['live'].get('errors','--'))
 
         for name,t in s['timers'].items():
             rows.append(section(name.upper()+'   '+t['state']+' / '+t['enabled'],w))

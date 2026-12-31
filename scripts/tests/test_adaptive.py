@@ -42,7 +42,9 @@ class VerificationTests(TestCase):
             digest = moves.batch_digest()
             # Advance by 30 ms per clock read to exhaust a 50 ms work slice.
             clock.side_effect = (i*.03 for i in range(100))
-            self.assertEqual(digest(path),hashlib.sha256(data).hexdigest())
+            blocks = []
+            self.assertEqual(digest(path,blocks.append),hashlib.sha256(data).hexdigest())
+            self.assertEqual(blocks,[256*1024,256*1024])
             self.assertTrue(rest.called)
             path.write_bytes(b'')
             self.assertEqual(digest(path),hashlib.sha256(b'').hexdigest())

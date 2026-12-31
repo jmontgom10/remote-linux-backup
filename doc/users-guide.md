@@ -563,9 +563,24 @@ can briefly exceed the displayed cap when the cap changes or data arrives
 in bursts. Page 4 shows the sampling interval. Other transfers show rclone's
 estimate. Rates use binary bytes per second (1 MiB/s = 1,048,576 bytes/s).
 The first adaptive reading stays blank until a full sample is available.
-Progress and ETA are estimates for the current transfer phase. The largest
-active file appears on the overview. Source hashing may give no intermediate
-counts. Dataset totals reflect the latest inventory, not a continuous scan.
+
+During baseline verification, page 1 shows a byte-based progress bar and
+ETA for the current pair. **Compared** counts each byte once across the two
+copies. **Files** counts completed comparisons separately. A large file can
+keep the file count unchanged for many minutes while the byte counter advances.
+**Current file** shows the end of a long path so the filename stays visible.
+The **File** bar tracks just that file. Page 4 wraps the full path and shows
+remaining bytes for the pair. Elapsed time includes inventory and thermal rests.
+
+ETA is estimated time remaining at the average rate since comparison began.
+Allow at least ten seconds and some progress for an estimate. It can change
+as file sizes, temperature or network conditions change. A SHA-256 audit
+estimates only the local mirror pass over shared files. Windows source hashing
+can show no filename or ETA. An empty byte total falls back to file progress.
+Completion of a bar does not certify a successful verification.
+
+For copies, progress and ETA describe the current transfer phase. The largest
+active file appears on the overview. Dataset totals reflect the latest inventory.
 Earlier jobs have no retroactive progress or success records. Failures before
 a worker starts may appear only in systemd. Check the journal for details.
 

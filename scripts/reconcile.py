@@ -69,13 +69,33 @@ def audit(rc, source, current, expected, existing):
         raise
     mismatches = []
     local_digest = moves.batch_digest()
-    report = 0
+    # The remote hashing pass has no reliable intermediate counters.
+    # Start a fresh clock and byte budget for the shared mirror files,
+    # clearing any SFTP-only download stats from the preceding phase.
+    telemetry.update(phase='Comparing mirror', active=[], comparison_started=time.time(),
+                     comparison_total=sum(existing[n][0] for n in names), comparison_bytes=0)
+    completed = next_report = 0
+
+    def report(block):
+        # Called from the hash loop. Publish at most once every two seconds
+        # even if several thousand tiny files finish during that interval.
+        nonlocal completed, offset, next_report
+        completed += block
+        offset += block
+        now = time.monotonic()
+        if now >= next_report:
+            telemetry.update(compared=index,checking=name,mismatches=len(mismatches),
+                             comparison_bytes=completed,
+                             active=[dict(name=name,bytes=offset,size=existing[name][0])])
+            next_report = now+2
+
     for index,name in enumerate(names):
-        if time.monotonic() >= report:
-            telemetry.update(phase='Comparing mirror',compared=index,checking=name,mismatches=len(mismatches))
-            report = time.monotonic()+2
-        if local_digest(moves.checked(current, name)) != hashes[name]:
+        offset = 0
+        report(0)
+        if local_digest(moves.checked(current, name), report) != hashes[name]:
             mismatches.append(name)
+    telemetry.update(compared=len(names), comparison_bytes=completed,
+                     active=[], checking=None, phase='Rechecking source')
     inventory(rc, source, expected)
     differences = [
         ('source only', sorted(expected.keys() - existing.keys())),

@@ -78,7 +78,7 @@ class Verification:
             print(f'Verification CPU={temp:.2f}C duty={self.duty}% {flags} {state}', flush=True)
             self.log_at = now + 30
 
-    def digest(self, path):
+    def digest(self, path, report=None):
         # One instance spans the batch. Opening another small file must not
         # reset either the work budget or the minute of cooling. Check between
         # blocks too, so a single multi-gigabyte file can slow down mid-read.
@@ -99,6 +99,8 @@ class Verification:
                 if not block:
                     return result.hexdigest()
                 result.update(block)
+                if report:
+                    report(len(block))
 
 
 def verify(cmd, capture=False):
