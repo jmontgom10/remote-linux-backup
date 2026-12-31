@@ -24,7 +24,7 @@ Linux Working Directory: `/home/jordan/apps/linux-backup`
 
 This is the directory where you should issue a `git pull` command to fetch the latest changes. You should also run the scripts and commands and start services from this directory.
 
-Linux Test Backup Directory: `/mnt/nas-storage/backups/MONTGOMERY-DESK/test-backup-data`
+Linux Test Backup Directory: `/mnt/storage-hdd01/backups/MONTGOMERY-DESK/test-backup-data`
 
 This is the directory where the Windows Test Data Directory should be mirrored.
 

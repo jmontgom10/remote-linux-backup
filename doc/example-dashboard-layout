@@ -1,12 +1,12 @@
- BACKUP STATUS                                      pi-nas   2026-12-29 20:24
+ BACKUP STATUS                                    pi-server   2026-12-29 20:24
 ===============================================================================
 --- SERVER HEALTH -------------------------------------------------------------
  CPU   [########------------]  40%    67.7 C    Load  1.42    Uptime  12d 04h
  RAM   [######--------------]  30%    1.2/4 GB  Power OK      USB     OK
 --- STORAGE DEVICES -----------------------------------------------------------
  Device  Model                Size     Used     Free    Use%  Mountpoint
- sda1    TOSHIBA MQ04UBD200   1.82T    1.02T    820G     56%  /mnt/nas-storage
- sdb1    PSSD T7              1.82T    1.41T    420G     77%  /mnt/playable-...
+ sda1    TOSHIBA MQ04UBD200   1.82T    1.02T    820G     56% /mnt/storage-hdd01
+ sdb1    PSSD T7              1.82T    1.41T    420G     77% /mnt/storage-ssd01
 --- BACKUP DATASETS -----------------------------------------------------------
  Source                  Mirror     History    Files    Verified   Status
  D:\nas-backup           43.3G       1.2G      7,676    Pending    COPYING
