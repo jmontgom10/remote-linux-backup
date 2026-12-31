@@ -1,5 +1,9 @@
 # Backup test suite
 
+`test_storage_plan.py` covers schema 2, isolated multi-root initialization,
+legacy conversion and synthetic Linux mount, capacity and disk topology failures.
+It needs no physical test disks.
+
 From the checkout on Linux run:
 
     ./scripts/run-tests.sh

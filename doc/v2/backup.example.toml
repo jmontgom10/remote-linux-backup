@@ -1,6 +1,6 @@
-# DESIGN ONLY. The current installer cannot load schema 2.
+# Review with python3 scripts/config.py doc/v2/backup.example.toml
 # Placeholder UUIDs and account paths must be replaced before eventual use.
-# All pairs are disabled. The future installer should allow a review-only plan.
+# All pairs are disabled. See phase-2.md for current job restrictions.
 schema_version = 2
 
 [remote]

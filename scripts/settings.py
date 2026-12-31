@@ -1,5 +1,6 @@
 from pathlib import Path
 import tomllib
+import subprocess
 
 # --- 1. Locate this installation ---
 # Every process imports this module independently. Find the checkout from the
@@ -15,7 +16,17 @@ try:
     DATA = tomllib.loads(CONFIG.read_text(encoding='utf-8-sig'))
 except tomllib.TOMLDecodeError as error:
     raise SystemExit(f'Invalid TOML in {CONFIG}: {error}') from None
-if set(DATA) - {'schedule','integrity','deletion','dashboard'} != {'remote','storage','monitor','pair'}:
+PLAN = None
+if 'schema_version' in DATA:
+    from storage_plan import parse
+    try:
+        PLAN = parse(DATA)
+        DATA = PLAN.data
+    except (ValueError,OSError,RuntimeError,subprocess.SubprocessError) as error:
+        raise SystemExit(f'Invalid configuration in {CONFIG}: {error}') from None
+elif isinstance(DATA.get('storage'),list):
+    raise SystemExit('Add schema_version = 2 before the first table when using [[storage]].')
+elif set(DATA) - {'schedule','integrity','deletion','dashboard'} != {'remote','storage','monitor','pair'}:
     raise SystemExit('Expected [remote], [storage], [monitor], optional [schedule], [dashboard], [deletion] and [integrity], and [[pair]]')
 
 
@@ -39,6 +50,8 @@ def integrity_calendar(data):
     # Preserve full comparisons on older installations. A typo must not
     # silently switch off either the old checks or the scheduled audit.
     policy = data.get('integrity', {'mode':'every_sync'})
+    if data.get('schema_version')==2:
+        return policy.get('full_check_calendar')
     if isinstance(policy, dict):
         if policy == {'mode':'every_sync'}:
             return None
@@ -56,12 +69,22 @@ CHECK_CALENDAR = integrity_calendar(DATA)
 # watches that filesystem plus all optional devices, even when a pair does not
 # target those additional disks.
 REMOTE = DATA['remote']
-STORAGE = DATA['storage']
+STORAGES = PLAN.storage if PLAN else [DATA['storage']]
+# The first active root anchors the global lock, never all pair paths.
+# A disabled-only review has no enrolled devices or writable roots.
+STORAGE = (STORAGES or DATA['storage'])[0]
+ROOTS = [Path(s['root']) for s in STORAGES]
 MOUNT = Path(STORAGE['mount'])
 UUID = STORAGE['uuid']
 ROOT = Path(STORAGE['root'])
 PI = DATA['monitor']['raspberry_pi']
-DEVICES = [STORAGE, *DATA['monitor'].get('extra',[])]
+DEVICES = [*STORAGES, *DATA['monitor'].get('extra',[])]
+RETENTION = DATA['retention']['days'] if PLAN else 30
+
+
+def owner(root):
+    """Resolve the device for a validated pair directory, retaining legacy paths."""
+    return PLAN.owners[root] if PLAN else STORAGE
 
 # --- 3. Reject unsafe roots and ambiguous flags ---
 # Require a real TOML boolean and keep writes inside a dedicated directory below

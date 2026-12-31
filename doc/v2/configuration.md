@@ -2,15 +2,16 @@
 
 [Design index](README.md) · [Example TOML](backup.example.toml) · [Operational policies](operations.md)
 
-**Design only.** Keep using the [current template](../../backup.example.toml)
-until schema 2 support and migration ship. The future parser will read one
+**Phase 2** validates the full contract. See [runtime limits](phase-2.md)
+before enabling any pairs. The settings loader reads one
 private UTF-8 `backup.toml` from the checkout. The example deliberately
 uses fictitious UUIDs, placeholder credentials and disabled pairs.
 
 ## Parsing and validation order
 
 1. Parse TOML once. A top-level integer `schema_version = 2` must precede
-   the first table. An absent version selects the legacy migration path only.
+   the first table. Unversioned installations retain legacy behavior.
+   Use `--legacy` to preview conversion with the standalone validator.
    Reject unsupported versions, duplicate tables or keys, unknown fields,
    wrong types and empty required strings. Integers exclude booleans.
 2. Require `[remote]`, at least one `[[storage]]` and at least one

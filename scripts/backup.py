@@ -10,6 +10,8 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 from settings import DATA, MOUNT, UUID, ROOT, PI, REMOTE, DELETION
+from settings import PLAN, RETENTION, owner
+import storage_checks
 import moves
 import checkpoints
 import telemetry
@@ -21,6 +23,9 @@ from reconcile import reconcile, audit
 # valid paths on this installation.
 def pairs():
     """Validate all configured pairs and return enabled destinations in order."""
+    if PLAN:
+        PLAN.executable()
+        return PLAN.selected()
     data = DATA
     selected = []
     for p in data['pair']:
@@ -68,9 +73,13 @@ def pairs():
 # The marker binds a successful comparison to the SFTP host, login and source
 # path. Its location supplies the destination identity. This is a record of a
 # past check, not a checksum of the current contents.
-def identity(src):
+def identity(src,root=None):
     """Bind baseline approval to the Windows host, account and source."""
-    return json.dumps([REMOTE['host'],REMOTE['user'],src])
+    fields = [REMOTE['host'],REMOTE['user'],src]
+    if PLAN:
+        spec = next(p for p in DATA['pair'] if Path(p['destination'])==root)
+        fields.extend([spec['name'],str(root),owner(root)['name'],owner(root)['uuid']])
+    return json.dumps(fields)
 
 def needs_initialization(root,src):
     """Distinguish a pending baseline from a conflicting or unsafe marker."""
@@ -87,10 +96,14 @@ def needs_initialization(root,src):
         # timer tick must not mix files from a newly configured account.
         pending = root/'.initializing'
         require(not pending.is_symlink() and (not pending.exists() or
-                (pending.is_file() and pending.read_text()==identity(src))),
+                (pending.is_file() and pending.read_text()==identity(src,root))),
                 f'Unfinished baseline identity mismatch at {root}. Review the configured source.')
+        if PLAN and not pending.exists():
+            require(not any(folder.is_dir() and any(folder.iterdir())
+                            for folder in (current,root/'history',root/'.backup')),
+                    f'Unrecognized backup at {root}. Review migration before adoption.')
         return True
-    require(marker.is_file() and marker.read_text()==identity(src),
+    require(marker.is_file() and marker.read_text()==identity(src,root),
             f'Verification identity mismatch at {root}. Check the source and account before manual verification.')
     require(current.is_dir(), f'Verified mirror missing at {root}. Inspect it before manual recovery.')
     return False
@@ -115,6 +128,8 @@ def initialize(selected):
     # hardware protection, history and marker rules. Never call sync here.
     for root,src in pending_pairs(selected):
         print('Initializing',root,flush=True)
+        if PLAN:
+            drive()
         root.mkdir(parents=True,exist_ok=True)
         run(root,src,'copy')
         print('Verifying',root,flush=True)
@@ -146,9 +161,18 @@ def require(ok, message):
 # An ordinary directory can still exist when its disk is absent. Require an
 # exact mount point and UUID match before opening any lock or creating
 # directories on the destination.
-def drive(mount=MOUNT, expected=UUID):
+_mounted = None
+
+
+def drive(mount=None, expected=UUID):
     """Confirm that the expected filesystem occupies the mountpoint."""
-    actual = subprocess.check_output(['findmnt','-nro','UUID','--mountpoint',str(mount)],text=True)
+    if PLAN and mount is None:
+        global _mounted
+        snapshot = storage_checks.preflight(PLAN)
+        require(_mounted is None or snapshot==_mounted,'Storage changed during this operation')
+        _mounted = snapshot
+        return
+    actual = subprocess.check_output(['findmnt','-nro','UUID','--mountpoint',str(mount or MOUNT)],text=True)
     require(expected and actual.strip() == expected, 'Wrong drive')
 
 # --- 3. Choose a transfer engine ---
@@ -166,6 +190,8 @@ def rc(*args, capture=False, inventory=None, removals=None, stdout=None):
 
 def rclone(*args, capture=False, stdout=None):
     """Select the protected Pi controller or a plain subprocess as appropriate."""
+    if PLAN and args[0] in ('copy','sync') and '--dry-run' not in args:
+        drive()
     if PI and args[0] in ('check','hashsum') and '--download' in args and '--dry-run' not in args:
         from adaptive import verify
         return verify(['rclone','--config','/dev/null','--retries','1',
@@ -206,7 +232,7 @@ def expire(history):
             archived = datetime.strptime(folder.name,'%Y%m%dT%H%M%S.%fZ').replace(tzinfo=timezone.utc)
         except ValueError:
             continue
-        if time.time() - max(archived.timestamp(),folder.stat().st_mtime) > 30*86400:
+        if time.time() - max(archived.timestamp(),folder.stat().st_mtime) > RETENTION*86400:
             shutil.rmtree(folder)
 
 # --- 5. Process one destination under an exclusive lock ---
@@ -239,18 +265,24 @@ def review_id(root, src, incoming, existing, planned, removals):
     # A replacement with the same name, size and timestamp still invalidates
     # the review. No persistent permission is left for future timer runs.
     targets = [(n, moves.stamp(moves.checked(root/'current', n))) for n in sorted(removals)]
-    plan = [identity(src), str(root), UUID, DELETION, incoming, existing, planned, targets]
+    plan = [identity(src,root), str(root), owner(root)['uuid'], DELETION, incoming, existing, planned, targets]
+    if PLAN:
+        plan.append(DATA)
     return hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
 
 
 def run(root, src, mode, approval=None):
     """Record a single pair's outcome including exceptions and interruptions."""
-    with telemetry.operation(root, identity(src), mode):
+    with telemetry.operation(root, identity(src,root), mode):
         return process_pair(root, src, mode, approval)
 
 
 def process_pair(root, src, mode, approval):
     """Hold the pair lock through inventory, checks, changes and publication."""
+    if PLAN:
+        PLAN.executable()
+        drive()
+        needs_initialization(root,src)
     require(root.resolve() == root and root.is_dir(), 'Invalid destination')
     with (root/'.lock').open('a') as lock:
         acquire(lock)
@@ -265,13 +297,13 @@ def process_pair(root, src, mode, approval):
             ready(root,src)
         else:
             pending = root/'.initializing'
-            if mode == 'copy':
+            if mode == 'copy' or PLAN:
                 require(not pending.is_symlink(), 'Unsafe initialization marker')
                 if not pending.exists():
                     with pending.open('x') as stream:
-                        stream.write(identity(src))
+                        stream.write(identity(src,root))
                 else:
-                    require(pending.is_file() and pending.read_text()==identity(src),
+                    require(pending.is_file() and pending.read_text()==identity(src,root),
                             'Unfinished baseline identity mismatch. Inspect the source before manual verification.')
             verified.unlink(missing_ok=True)
 
@@ -298,6 +330,11 @@ def process_pair(root, src, mode, approval):
             current.mkdir(exist_ok=True)
             history.mkdir(exist_ok=True)
         existing = files(current)
+        if PLAN and mode in ('copy','sync','approve'):
+            # The legacy writer retains displaced versions, so budget the
+            # entire incoming size of new and metadata-changed files.
+            additional = sum(info[0] for n,info in incoming.items() if existing.get(n)!=info)
+            storage_checks.capacity(owner(root),additional)
         telemetry.update(stage=None)
         telemetry.inventory(existing)
         limit = budget(len(existing))
@@ -338,11 +375,15 @@ def process_pair(root, src, mode, approval):
             elif remaining > limit:
                 telemetry.update(protected=sorted(approved)[:20], proposed=remaining, allowed=limit)
                 raise Blocked(f'Deletion limit exceeded ({remaining} > {limit}). Pair unchanged. Run start-sync --review-deletions.')
+            if PLAN:
+                drive()
             history.mkdir(exist_ok=True)
             moves.apply(current, planned)
             telemetry.update(moved=len(planned), reused=sum(move[2][2] for move in planned))
             rc('sync',src,current,*options,'--delete-after','--max-delete',str(limit),
                inventory=incoming, removals=approved)
+            if PLAN:
+                drive()
             expire(history)
             telemetry.update(deleted=remaining)
             telemetry.inventory(incoming)
@@ -354,12 +395,14 @@ def process_pair(root, src, mode, approval):
                     telemetry.inventory(existing | incoming)
                     telemetry.archive_size(history)
             else:
-                checkpoints.compare(rc,files,[identity(src),UUID],src,current,incoming,existing)
+                checkpoints.compare(rc,files,[identity(src,root),owner(root)['uuid']],src,current,incoming,existing)
+                if PLAN:
+                    drive()
                 # Publish the marker atomically. A power failure during
                 # verification must leave a recognizable pending baseline.
                 from tempfile import NamedTemporaryFile
                 with NamedTemporaryFile(mode='w',dir=root,delete=False) as stamp:
-                    stamp.write(identity(src))
+                    stamp.write(identity(src,root))
                 os.replace(stamp.name,verified)
                 pending.unlink(missing_ok=True)
         print(mode,'completed',flush=True)
@@ -392,6 +435,10 @@ def main(mode, token=None):
     # commands stop here, so their success says nothing about network
     # reachability.
     selected = pairs()
+    if PLAN and mode not in ('list','preview'):
+        # A conflicting binding on a later device must block the whole job
+        # before the first pair can create directories or invalidate a marker.
+        pending_pairs(selected)
     for root,src in selected:
         print(src,'->',root,flush=True)
         if mode in ('ready','sync','audit','review','approve'):
@@ -409,6 +456,8 @@ def main(mode, token=None):
     # --- Serialize the whole plan ---
     # A waiting audit gets the next turn even under rapid sync schedules.
     # A sync meeting a running audit skips this tick without queuing work.
+    if PLAN:
+        require(not (ROOT/'.run-lock').is_symlink(),'Unsafe run lock')
     with (ROOT/'.run-lock').open('a') as lock:
         if mode in ('audit','scheduled-audit'):
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -430,6 +479,8 @@ def main(mode, token=None):
         differences = 0
         for index,(root,src) in enumerate(selected, 1):
             if mode=='copy':
+                if PLAN:
+                    drive()
                 root.mkdir(parents=True,exist_ok=True)
             print('Processing',root,flush=True)
             if mode=='preview':

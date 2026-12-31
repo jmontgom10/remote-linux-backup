@@ -4,7 +4,7 @@ import os
 import time
 
 import backup
-from settings import DATA, ROOT
+from settings import DATA, ROOT, owner
 import telemetry
 
 
@@ -31,11 +31,13 @@ def index():
     data = telemetry.read(telemetry.STATE)
     pairs = data.setdefault('pairs',{})
     for spec in DATA['pair']:
+        if not spec['enabled']:
+            continue
         root = ROOT/spec['destination']
-        if (not root.is_relative_to(ROOT) or root.resolve()!=root
+        if (not root.is_relative_to(owner(root)['root']) or root.resolve()!=root
                 or any((root/name).is_symlink() for name in ('current','history'))):
             continue
-        key = backup.identity('desk:/'+spec['source'].replace(chr(92),'/').rstrip('/'))
+        key = backup.identity('desk:/'+spec['source'].replace(chr(92),'/').rstrip('/'),root)
         pair = pairs.setdefault(str(root),{})
         if pair.get('identity') != key:
             pair.clear()

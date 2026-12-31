@@ -34,11 +34,11 @@ chmod 600 backup.toml
 
 # --- 3. Reuse the application preflight ---
 # The embedded Python reads the same settings as a job and tests local
-# prerequisites without transferring files. Its stdout is a two-field protocol
+# prerequisites without transferring files. Its stdout is a two-line protocol
 # with Bash. Keep diagnostic output on stderr and reject unsupported path
 # characters before template substitution.
 config=$(PYTHONPATH=scripts python3 -c '
-from settings import ROOT, MOUNT, REMOTE
+from settings import ROOTS, DEVICES, REMOTE
 from backup import drive, pairs
 from guard import sensors, devices
 from pathlib import Path
@@ -47,19 +47,25 @@ import re
 # Fail before any system-wide changes if a required device or sensor is
 # unavailable. Opening the SSH files checks readability only. The preview will
 # exercise authentication against the remote machine.
-drive()
-devices()
-sensors(False)
 try:
     pairs()
-except RuntimeError as error:
+    drive()
+    devices()
+    sensors(False)
+except (RuntimeError,ValueError) as error:
     raise SystemExit(f"Invalid backup.toml: {error}") from None
 for k in ("key","known_hosts"):
     with Path(REMOTE[k]).open("rb"): pass
-for p in (ROOT,MOUNT):
+mounts = [device["mount"] for device in DEVICES]
+for p in (*ROOTS,*mounts):
     if not re.fullmatch(r"/[a-zA-Z0-9_./-]*",str(p)): raise SystemExit("Unsupported systemd path")
-print(MOUNT, ROOT)')
-read -r mount root <<< "$config"
+print(*mounts)
+print(*ROOTS)')
+mapfile -t paths <<< "$config"
+[[ ${#paths[@]} == 2 ]]
+mount=${paths[0]}
+roots=${paths[1]}
+read -ra destinations <<< "$roots"
 [[ $base =~ ^/[a-zA-Z0-9_./-]+$ && $user =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || exit 1
 
 # --- 4. Prepare the service definitions ---
@@ -85,8 +91,10 @@ if systemctl is-active --quiet backup.timer backup-audit.timer backup-audit.serv
     echo 'Stop existing backup and sync jobs before installation.'
     exit 1
 fi
-if [[ ! -d $root ]]; then mkdir -p -m 700 "$root"; fi
-[[ -w $root ]]
+for root in "${destinations[@]}"; do
+    if [[ ! -d $root ]]; then mkdir -p -m 700 "$root"; fi
+    [[ -w $root ]]
+done
 
 # Render all units into a temporary directory. Validate the set before copying
 # any of them. The EXIT trap removes only generated files and their temporary
@@ -96,7 +104,7 @@ trap 'rm -f "$stage"/backup*.service "$stage"/backup*.timer; rmdir "$stage"' EXI
 python3 scripts/schedule.py render > "$stage/backup.timer"
 python3 scripts/schedule.py render-audit > "$stage/backup-audit.timer"
 for file in systemd/*.service; do
-    sed -e "s|@BASE@|$base|g;s|@USER@|$user|g;s|@MOUNT@|$mount|g;s|@ROOT@|$root|g" "$file" > "$stage/${file##*/}"
+    sed -e "s|@BASE@|$base|g;s|@USER@|$user|g;s|@MOUNT@|$mount|g;s|@ROOT@|$roots|g" "$file" > "$stage/${file##*/}"
 done
 systemd-analyze verify "$stage"/*
 

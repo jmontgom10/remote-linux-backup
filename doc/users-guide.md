@@ -95,8 +95,8 @@ Do not use symlinks for backup destinations.
 
 ## Configure the checkout
 
-This guide covers the running single-destination format. The
-[Version 2 schema](v2/configuration.md) is a design specification.
+This guide covers the legacy single-storage format. See the
+[Phase 2 guide](v2/phase-2.md) for multiple devices and safe configuration previews.
 Do not copy its example into this checkout's active configuration.
 
 On a new server, choose a permanent location and run the following commands.

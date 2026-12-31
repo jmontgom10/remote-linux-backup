@@ -11,7 +11,7 @@ import time
 import backup
 import schedule
 import telemetry
-from settings import DATA, ROOT, DEVICES, CHECK_CALENDAR, PI
+from settings import DATA, ROOT, DEVICES, CHECK_CALENDAR, PI, PLAN, owner
 
 JOBS = {'backup':'sync','backup-baseline':'copy','backup-verify':'verify',
         'backup-audit':'audit','backup-initialize':'initialize','backup-approval':'sync'}
@@ -240,7 +240,7 @@ def datasets(data, live, mounted):
     for spec in DATA['pair']:
         root = ROOT/spec['destination']
         src = 'desk:/'+spec['source'].replace(chr(92),'/').rstrip('/')
-        key = backup.identity(src)
+        key = backup.identity(src,root)
         pair = data.get('pairs',{}).get(str(root),{})
         if pair.get('identity') != key:
             pair = {}
@@ -255,7 +255,10 @@ def datasets(data, live, mounted):
         state = 'DISABLED'
         if spec['enabled']:
             state = 'OFFLINE'
-            if mounted:
+            online = owner(root)['mount'] in mounted if isinstance(mounted,set) else mounted
+            if PLAN and 'redundant' in spec:
+                state = 'UNSUPPORTED'
+            elif online:
                 try:
                     row['verified'] = not backup.needs_initialization(root,src)
                     recent = pair.get('latest',{}).get('result')
@@ -359,7 +362,7 @@ class Monitor:
         live = telemetry.read(telemetry.LIVE)
         if live and not Path('/proc',str(live.get('pid'))).exists():
             live = {}
-        pairs = datasets(data,live,disks[0]['state']=='OK')
+        pairs = datasets(data,live,{d['mount'] for d in disks if d['state']=='OK'})
         if not live:
             for name,job in jobs.items():
                 if job['state'] in ('active','activating'):

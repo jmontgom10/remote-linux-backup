@@ -67,7 +67,8 @@ The supervisor warns once per stalled interval while hardware checks continue.
 
 ### Baseline checkpoints
 
-This describes the current engine. The [Version 2 design](v2/architecture.md)
+The [Phase 2 storage resolver](v2/phase-2.md) maps each destination to
+its own root and filesystem UUID. The [Version 2 design](v2/architecture.md)
 defines a future migration from these temporary receipts to durable records.
 
 [checkpoints.py](../scripts/checkpoints.py) runs under the existing locks.

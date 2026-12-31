@@ -17,6 +17,9 @@ with TemporaryDirectory(prefix='mirror-tests-') as tmp:
         shutil.copytree(folder, tree / folder, ignore=shutil.ignore_patterns('__pycache__'))
     template = Path('backup.example.toml').read_text()
     (tree / 'backup.example.toml').write_text(template)
+    # Exercise the shipped v2 sample without exposing private host settings.
+    (tree / 'doc/v2').mkdir(parents=True)
+    shutil.copy('doc/v2/backup.example.toml',tree/'doc/v2')
     config = template.replace('/srv/backup', str(tree / 'disk'))
     (tree / 'backup.toml').write_text(config)
     (tree / 'disk/mirrors').mkdir(parents=True)

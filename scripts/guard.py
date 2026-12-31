@@ -2,7 +2,7 @@
 """Guard a backup job and supervise bounded retries of connection failures."""
 import sys, os, re, selectors, subprocess, time
 from pathlib import Path
-from settings import PI, DEVICES, CONFIG
+from settings import PI, DEVICES, CONFIG, PLAN
 import telemetry
 
 # --- 1. Convert a fault into a service failure ---
@@ -42,6 +42,9 @@ def sensors(log):
 def devices():
     """Fingerprint mount instances and USB connections for later comparisons."""
     result = []
+    if PLAN:
+        import storage_checks
+        result.append(storage_checks.preflight(PLAN,credentials=False))
     for device in DEVICES:
         mount = device['mount']
         uuid = output('findmnt','-nro','UUID','--mountpoint',mount)

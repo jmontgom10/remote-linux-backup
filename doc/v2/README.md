@@ -1,9 +1,8 @@
-# Version 2 · Phase 1 design record
+# Version 2 · Implementation roadmap
 
-**Status — design baseline for implementation.** The repository at
-`e6adf19` is the last pre-design reference. This phase documents future
-behavior and adds checkout version reporting. It does not install the new
-format, authorize a backup, replace the existing timers or migrate data.
+**Phase 2 implemented.** See [storage and configuration checks](phase-2.md)
+for supported jobs and review commands. Later phases describe planned behavior.
+Pulling this checkout does not migrate data or change timers.
 For a working installation use the [current guide](../users-guide.md).
 
 | Question | Design reference |
