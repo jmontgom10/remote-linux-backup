@@ -67,6 +67,9 @@ The supervisor warns once per stalled interval while hardware checks continue.
 
 ### Baseline checkpoints
 
+This describes the current engine. The [Version 2 design](v2/architecture.md)
+defines a future migration from these temporary receipts to durable records.
+
 [checkpoints.py](../scripts/checkpoints.py) runs under the existing locks.
 The worker fingerprints each path using the comparison format version, pair
 identity, storage UUID, destination, both inventories and local device, inode,

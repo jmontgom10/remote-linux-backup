@@ -1,5 +1,11 @@
 # Remote Linux Backup
 
+**Version 2 is in design.** See the [Phase 1 specification](doc/v2/README.md)
+for redundant storage, persistent checksums and rolling integrity scans.
+Run `python3 scripts/version.py` to identify a checkout. The instructions
+below and [backup.example.toml](backup.example.toml) still apply to the
+current single-destination engine. Keep the Version 2 example out of service.
+
 - [User's guide](doc/users-guide.md) walks through setup, first backup,
   scheduling, troubleshooting and restoring a file.
 - [Design and architecture](doc/architecture.md) traces the services and

@@ -1,0 +1,85 @@
+# DESIGN ONLY. The current installer cannot load schema 2.
+# Placeholder UUIDs and account paths must be replaced before eventual use.
+# All pairs are disabled. The future installer should allow a review-only plan.
+schema_version = 2
+
+[remote]
+host = 'MONTGOMERY-DESK'
+user = 'backup-reader'
+key = '~/.ssh/backup_reader'
+known_hosts = '~/.ssh/known_hosts'
+track_moves = true
+
+[schedule]
+on_calendar = '*-*-* *:00,30:00'
+
+[integrity]
+mode = 'incremental'
+algorithm = 'sha256'
+# Optional read-only source reconciliation. Omission means manual only.
+# full_check_calendar = 'Sun *-*-* 02:00:00'
+
+[scrub]
+enabled = true
+on_calendar = '*-*-* 02:00:00'
+target_coverage_days = 30
+maximum_duration_minutes = 90
+include_history = true
+
+[retention]
+days = 30
+
+[deletion]
+percent = 5
+minimum = 1
+maximum = 100
+
+[redundancy]
+failure_policy = 'strict'
+
+[recovery]
+automatic_repair = false
+quarantine_corrupt_files = true
+
+[monitor]
+raspberry_pi = true
+
+[dashboard]
+storage_percent = [80, 90, 95]
+hdd_warning_c = 50
+ssd_warning_c = 65
+
+[[storage]]
+name = 'toshiba'
+mount = '/mnt/storage-hdd01'
+uuid = '00000000-0000-4000-8000-000000000001'
+root = '/mnt/storage-hdd01/backups/MONTGOMERY-DESK'
+minimum_free_gib = 100
+
+[[storage]]
+name = 'samsung'
+mount = '/mnt/storage-ssd01'
+uuid = '00000000-0000-4000-8000-000000000002'
+root = '/mnt/storage-ssd01/backups/MONTGOMERY-DESK'
+minimum_free_gib = 100
+
+[[pair]]
+name = 'nas-backup'
+enabled = false
+source = 'D:\nas-backup'
+destination = '/mnt/storage-hdd01/backups/MONTGOMERY-DESK/nas-backup'
+redundant = '/mnt/storage-ssd01/backups/MONTGOMERY-DESK/nas-backup'
+
+[[pair]]
+name = 'photos'
+enabled = false
+source = 'D:\test-backup-data\photos'
+destination = '/mnt/storage-hdd01/backups/MONTGOMERY-DESK/test-backup-data/photos'
+redundant = '/mnt/storage-ssd01/backups/MONTGOMERY-DESK/test-backup-data/photos'
+
+[[pair]]
+name = 'notes'
+enabled = false
+source = 'D:\test-backup-data\notes'
+destination = '/mnt/storage-hdd01/backups/MONTGOMERY-DESK/test-backup-data/notes'
+# No redundant key means primary only.

@@ -25,6 +25,7 @@ configuration. Use the runner rather than directly invoking discovery.
 | test_initialization.py | Unverified pairs skipped, verified pairs recopied, source identity changes, or unsafe recovery after a failed copy or verification |
 | test_checkpoints.py | Interrupted comparisons, filtered retries, stale or incomplete matches, Windows change stamps, unsafe files and resumed ETA |
 | test_windows_batches.py | 29,938 synthetic paths, encoded size bounds, isolated retries, deadlines, child cleanup, stalled counters and dashboard phases |
+| test_version.py | Automatic revision increments, exported source and shallow clone reporting |
 | test_recovery.py | Scheduled initialization, verification gates, source binding, bounded connection retries, cancellation and safety holds |
 | test_integrity.py | Calendar independence, legacy defaults, deferred hashing and read-only mismatch reporting |
 | test_reconcile.py | Late source changes, restricted deletion lists and hash-based replacements |

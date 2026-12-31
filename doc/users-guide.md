@@ -95,6 +95,10 @@ Do not use symlinks for backup destinations.
 
 ## Configure the checkout
 
+This guide covers the running single-destination format. The
+[Version 2 schema](v2/configuration.md) is a design specification.
+Do not copy its example into this checkout's active configuration.
+
 On a new server, choose a permanent location and run the following commands.
 On an existing installation, change into its checkout and preserve its
 private configuration. All subsequent Linux examples assume this directory.
