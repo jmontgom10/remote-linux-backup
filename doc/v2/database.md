@@ -2,7 +2,7 @@
 
 [Schema](database-schema.md) · [Recovery](database-recovery.md) · [Roadmap](README.md)
 
-Format 1 is a standalone library for Linux with Python 3.11 and SQLite 3.37
+Format 2 is a standalone library for Linux with Python 3.11 and SQLite 3.37
 or later (STRICT tables). No installation, timer, backup command or dashboard
 imports it. The safety hold and v1 receipts remain authoritative for the
 installed engine. Do not enroll production directories or remove checkpoints.
@@ -83,7 +83,7 @@ The process interruption test kills only its own disposable child worker.
 
 ## Later phases
 
-Phase 4 supplies real source evidence. Phase 5 integrates journal replay,
+Phase 4 supplies [real source evidence](integrity.md). Phase 5 integrates journal replay,
 moves and incremental publication. Phase 6 coordinates replicas. Phase 7
 adds approved expiry and version retirement. Phases 8–10 add scrub scheduling,
 recovery actions and status reporting. Phase 11 needs a separate reviewed

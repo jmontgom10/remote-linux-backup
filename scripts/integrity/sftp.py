@@ -1,10 +1,20 @@
 """Explicit SFTP-only source. Use the caller's guarded rclone capture runner."""
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 import tempfile
 
 from .models import Stamp, Reference, Changed, relative
+
+
+def timestamp(raw):
+    """Preserve up to nine fractional digits without a float round-trip."""
+    match = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)',raw)
+    if not match:
+        raise ValueError('Invalid SFTP timestamp')
+    delta = datetime.fromisoformat(match[1]+match[3])-datetime(1970,1,1,tzinfo=timezone.utc)
+    return (delta.days*86400+delta.seconds)*10**9+int((match[2] or '').ljust(9,'0'))
 
 
 class SFTP:
@@ -30,7 +40,7 @@ class SFTP:
                     if (name not in sizes or name in result or type(size)!=int or size<0
                             or not isinstance(mtime,str) or not mtime):
                         raise ValueError('Invalid SFTP metadata')
-                    result[name] = Stamp(size,mtime)
+                    result[name] = Stamp(size,timestamp(mtime))
                 return {n:result.get(n,Changed('missing')) for n in sizes}
             before = self.query(sizes)
             valid = {n:s for n,s in sizes.items() if isinstance(before[n],Stamp)}

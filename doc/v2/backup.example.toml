@@ -16,6 +16,13 @@ on_calendar = '*-*-* *:00,30:00'
 [integrity]
 mode = 'incremental'
 algorithm = 'sha256'
+# Standalone Phase 4 provider. The direct Windows method also requires
+# windows_helper. Keep both paths private to your own deployment.
+source_hash_method = 'powershell'
+# windows_helper = 'C:\BackupTools\BackupHash.exe' # only with method 'windows'
+hash_workers = 1
+source_change_retries = 1
+source_change_delay_seconds = 30
 # Optional read-only source reconciliation. Omission means manual only.
 # full_check_calendar = 'Sun *-*-* 02:00:00'
 

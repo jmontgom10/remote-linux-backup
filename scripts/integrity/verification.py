@@ -48,7 +48,7 @@ class Evidence:
         stamp = self.reference.stamp
         records.accept(db,generation,version,stamp.size,self.reference.digest,
                        self.reference.provenance,timestamp,stamp.created,
-                       stamp.modified if isinstance(stamp.modified,int) else None,stamp.changed)
+                       stamp.modified,stamp.changed)
 
 
 def revalidate(provider, evidence):

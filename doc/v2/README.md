@@ -1,6 +1,7 @@
 # Version 2 · Implementation roadmap
 
-**Phase 3 implemented.** The [SQLite catalog library](database.md) is isolated
+**Phase 4 implemented.** [Source verification](integrity.md) and the
+[SQLite catalog library](database.md) are isolated
 from live jobs. See [storage and configuration checks](phase-2.md) for supported
 jobs and review commands. Later phases describe planned behavior.
 Pulling this checkout does not migrate data or change timers.

@@ -1,4 +1,4 @@
-# Catalog schema · Format 1
+# Catalog schema · Format 2
 
 [API and workflow](database.md) · [Exact SQL and indexes](../../scripts/catalog/schema.py)
 
@@ -52,7 +52,8 @@ Canonical keys use NFC normalization and case folding. Current keys are
 unique. History keys are unique within an archive generation. A collision
 requires review. The digest and size index narrows move candidates, with no
 uniqueness requirement. Accepted versions reject edits and deletion.
-SOURCE_POWERSHELL and SOURCE_SFTP denote independent source evidence.
+SOURCE_WINDOWS (direct executable), SOURCE_POWERSHELL and SOURCE_SFTP
+denote independent source evidence. Only format 2 accepts SOURCE_WINDOWS.
 MIGRATION_OBSERVED is restricted to historical content at publication.
 
 ## Physical evidence
@@ -66,7 +67,7 @@ Only a full read earns credit. Incidents go from open to quarantined and
 then repaired, or to reviewed after an operator decision. A reviewed
 failure still requires good evidence before further publication.
 
-Format 1 compares the stored SQL definitions of tables, indexes and
+Both formats compare the stored SQL definitions of tables, indexes and
 triggers with a fresh in-memory schema on open. Even an otherwise readable
 database missing the immutability trigger fails this check. Publication
 also rejects a new accepted version with no corresponding path.

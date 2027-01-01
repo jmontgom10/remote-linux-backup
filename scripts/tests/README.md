@@ -1,5 +1,9 @@
 # Backup test suite
 
+`test_integrity_workers.py` and `test_integrity_pipeline.py` cover Phase 4
+protocols, stability, local rclone, thermal controller selection and catalog
+upgrades. See [integration checks](../../doc/v2/integrity.md) for Windows tests.
+
 `test_catalog.py` tests [catalog format 1](../../doc/v2/database.md) in
 temporary pair directories, including forced interruption of a child process,
 upgrade rollback, peer comparison and 30,000 synthetic file records.

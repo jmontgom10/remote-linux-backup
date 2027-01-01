@@ -25,9 +25,9 @@ def relative(name):
 
 @dataclass(frozen=True)
 class Stamp:
-    """NTFS times are Unix nanoseconds. SFTP keeps its exact timestamp string."""
+    """Normalize both providers to Unix nanoseconds, retaining available precision."""
     size: int
-    modified: int | str
+    modified: int
     created: int | None = None
     changed: int | None = None
     identity: str | None = None

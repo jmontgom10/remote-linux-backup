@@ -36,10 +36,15 @@ uses fictitious UUIDs, placeholder credentials and disabled pairs.
 | `remote.user` | string | Required Windows account with read access |
 | `remote.key` | string | Required Linux private key path, never inline key data |
 | `remote.known_hosts` | string | Required host key database, strict checking always enabled |
-| `remote.track_moves` | boolean | `true` enables PowerShell metadata, source hashing and remote move checks. `false` uses SFTP only |
+| `remote.track_moves` | boolean | `true` enables remote move checks. Also determines the compatibility default below |
 | `schedule.on_calendar` | string | `*-*-* *:00,30:00` for sync |
 | `integrity.mode` | string | `incremental` only. Verify changed versions on every sync |
 | `integrity.algorithm` | string | `sha256` only |
+| `integrity.source_hash_method` | string | `windows`, `powershell` or `sftp`. Default `powershell` when tracking moves, otherwise `sftp` |
+| `integrity.windows_helper` | string | Required only with `windows`. Absolute Windows path ending in `BackupHash.exe` |
+| `integrity.hash_workers` | integer | Default 1, range 1–4. SFTP requires 1 and track_moves=false |
+| `integrity.source_change_retries` | integer | Default 1, range 0–3 |
+| `integrity.source_change_delay_seconds` | integer | Default 30, range 5–300 |
 | `integrity.full_check_calendar` | string | Absent means manual full source reconciliation only |
 | `scrub.enabled` | boolean | `true` makes the local scrub schedule eligible |
 | `scrub.on_calendar` | string | `*-*-* 02:00:00` for local scrubs |
@@ -47,6 +52,8 @@ uses fictitious UUIDs, placeholder credentials and disabled pairs.
 | `scrub.maximum_duration_minutes` | integer | `90`, positive, total per invocation |
 | `scrub.include_history` | boolean | `true` includes retained versions |
 
+See [Phase 4](integrity.md) before selecting a custom integrity policy.
+The transitional engine rejects options it cannot honor.
 Key and known-hosts paths may use a leading `~/` for the service account.
 Require readable regular files. Never interpolate a shell command or expand
 environment variables from TOML. PowerShell mode uses a fixed script with

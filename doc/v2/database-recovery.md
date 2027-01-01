@@ -37,13 +37,17 @@ It creates a new private file with SQLite's backup API and checks it. Keep
 a separate protected snapshot per device. Preserve originals if checks fail.
 A failed attempt may leave an unusable output. Always choose a new path.
 
-Format 1 uses application ID LBKP and PRAGMA user_version 1. Software and
+Format 2 uses application ID LBKP and PRAGMA user_version 2. Software and
 TOML revisions do not trigger migration. Future reviewed upgrade steps
 must run sequentially under the application lock. The migration helper
 takes a checked snapshot first, then applies SQL and version changes in one
 transaction, checking integrity and foreign keys after each step. Never use
-executescript or commit inside a step. The tests simulate format 2. There
-is no production format 2 upgrade or v1 checkpoint importer yet.
+executescript or commit inside a step. The explicit library helper
+`migrations.upgrade_one(db, snapshot_path)` takes a locked idle format 1
+connection, snapshots it and rebuilds the versions constraint to allow
+SOURCE_WINDOWS. It rechecks references before commit and reenables foreign
+keys even after rollback. No command runs it automatically. This upgrade
+does not import v1 backup checkpoints.
 
 After a failure check the original and snapshot separately. A snapshot may
 predate published files. Reconcile the actual files before resuming writes.
