@@ -165,26 +165,6 @@ class StoragePlanTests(TestCase):
             with self.assertRaisesRegex(ValueError,'read-only'):
                 checks.capacity(device)
 
-    def test_legacy_conversion_does_not_overwrite_or_enroll_extra(self):
-        old = tomllib.loads((settings.BASE/'backup.example.toml').read_text())
-        old['pair'][0]['destination'] = 'notes'
-        old['monitor']['extra'] = [dict(mount='/srv/other',uuid='extra')]
-        old['integrity'] = dict(mode='periodic',full_check_calendar='weekly')
-        plan = config.convert(old)
-        self.assertEqual(len(plan.storage),1)
-        self.assertEqual(len(plan.devices),2)
-        self.assertEqual(plan.data['pair'][0]['destination'],'/srv/backup/mirrors/notes')
-        self.assertNotIn('redundant',plan.data['pair'][0])
-        self.assertEqual(plan.data['integrity']['full_check_calendar'],'weekly')
-        output = self.base/'draft.toml'
-        config.draft(plan,output)
-        self.assertEqual(output.stat().st_mode & 0o777,0o600)
-        self.assertEqual(parse(tomllib.loads(output.read_text())).data,plan.data)
-        with self.assertRaises(FileExistsError):
-            config.draft(plan,output)
-        with self.assertRaises(ValueError):
-            config.draft(plan,self.base/'backup.toml')
-
     def test_primary_only_pair_on_each_disk_in_separate_checkout(self):
         """Use the real settings loader and local rclone with isolated pair trees."""
         replica = self.pair.pop('redundant')

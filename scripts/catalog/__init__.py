@@ -1,3 +1,4 @@
-"""Standalone format 1 catalog primitives. Importing opens no files."""
+"""Standalone catalog primitives. Importing opens no files."""
 from .connection import Binding, CatalogError, check, connect, create, now, transaction, uid
-from . import generations, migrations, operations, records
+from .snapshots import snapshot
+from . import generations, operations, records

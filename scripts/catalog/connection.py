@@ -8,7 +8,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .schema import APP_ID, DDL, FORMAT, FORMAT_ONE
+from .schema import APP_ID, DDL, FORMAT
 
 
 class CatalogError(Exception):
@@ -92,18 +92,18 @@ def _definitions(db):
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")}
 
 
-@lru_cache(maxsize=2)
-def _expected(version):
+@lru_cache(maxsize=1)
+def _expected():
     """Build the format signature with the same SQLite runtime as the reader."""
     with closing(sqlite3.connect(':memory:')) as reference:
-        reference.executescript(FORMAT_ONE if version==1 else DDL)
+        reference.executescript(DDL)
         return _definitions(reference)
 
 
-def check(db, version=FORMAT):
+def check(db):
     """Check the application, schema version, SQLite pages and relationships."""
     require(db.execute('PRAGMA application_id').fetchone()[0]==APP_ID and
-            db.execute('PRAGMA user_version').fetchone()[0]==version,
+            db.execute('PRAGMA user_version').fetchone()[0]==FORMAT,
             'Unknown catalog or unsupported format')
     require(db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
             and not db.execute('PRAGMA foreign_key_check').fetchone(),
@@ -111,8 +111,7 @@ def check(db, version=FORMAT):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     require(set('catalog generations versions paths observations operations scrub_state incidents'.split())
             <= tables, 'Incomplete catalog schema')
-    if version in (1,FORMAT):
-        require(_definitions(db)==_expected(version),'Catalog schema differs from expected format')
+    require(_definitions(db)==_expected(),'Catalog schema differs from expected format')
 
 
 def create(binding):
@@ -137,7 +136,7 @@ def create(binding):
 
 
 @contextmanager
-def connect(binding, readonly=False):
+def connect(binding, readonly=False, discover=False):
     """Reject a swapped or misconfigured device before exposing any write API."""
     directory = binding.directory()
     require(directory.is_dir() and not directory.is_symlink()
@@ -145,6 +144,8 @@ def connect(binding, readonly=False):
     with closing(_connect(directory/'integrity.sqlite3',readonly)) as db:
         check(db)
         row = db.execute('SELECT * FROM catalog').fetchone()
-        require(row and all(row[k]==v for k,v in asdict(binding).items()),'Binding mismatch')
+        require(not discover or readonly,'Discovery requires read-only mode')
+        require(row and row['pair_id'] and all(row[k]==v for k,v in asdict(binding).items()
+                if not (discover and k=='pair_id')),'Binding mismatch')
         require(db.execute('PRAGMA journal_mode').fetchone()[0]=='delete','Unexpected journal mode')
         yield db

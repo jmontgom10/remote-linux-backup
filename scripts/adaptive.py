@@ -5,7 +5,7 @@ from contextlib import nullcontext
 from tempfile import TemporaryFile
 import base64, bisect, http.client, json, os, secrets, subprocess, time
 from datetime import datetime, timezone
-from guard import sensors, check
+from hardware import sensors, check
 import telemetry
 
 # --- 1. Translate temperature into a speed ceiling ---

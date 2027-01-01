@@ -1,5 +1,4 @@
 """Source stability, actual local reads, SFTP framing and format interoperability."""
-from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 import subprocess
@@ -7,7 +6,6 @@ import tempfile
 from unittest import TestCase, mock
 
 import catalog
-from catalog import migrations, schema
 from integrity import Changed, Mismatch, Reference, Stamp, SFTP, revalidate, verify
 
 POLICY = dict(source_change_retries=1,source_change_delay_seconds=30)
@@ -134,26 +132,3 @@ class IntegrityPipeline(TestCase):
                 catalog.records.place(db,'g','p','v','a')
                 catalog.records.observe(db,'p','baseline',evidence['a'].observed,evidence['a'].local)
             self.assertEqual(db.execute('SELECT provenance FROM versions').fetchone()[0],'SOURCE_WINDOWS')
-
-    def test_format_one_upgrade_preserves_existing_records(self):
-        """Simulate a real format 1 catalog with references, retaining its rollback copy."""
-        path = self.base/'original'
-        path.touch(mode=0o600)
-        with closing(migrations._connect(path)) as db:
-            db.executescript(schema.FORMAT_ONE)
-            db.execute(f'PRAGMA application_id={schema.APP_ID}')
-            db.execute('PRAGMA user_version=1')
-            db.execute("INSERT INTO catalog VALUES(1,'c','p','n','primary','h','u','src','d','uuid','root',NULL,1)")
-            catalog.generations.begin(db,'g','baseline',bytes(32),bytes(32),False)
-            with catalog.generations.publish(db,'g'):
-                catalog.records.accept(db,'g','v',3,bytes(32),'SOURCE_POWERSHELL',1)
-                catalog.records.place(db,'g','p','v','a')
-                catalog.records.observe(db,'p','baseline',bytes(32),(1,2,3,4,5))
-            old = catalog.generations.manifest(db)
-            migrations.upgrade_one(db,self.base/'snapshot')
-            catalog.check(db)
-            self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone()[0],1)
-            self.assertEqual(catalog.generations.manifest(db),old)
-        with closing(migrations._connect(self.base/'snapshot',True)) as saved:
-            catalog.check(saved,1)
-            self.assertEqual(catalog.generations.manifest(saved),old)

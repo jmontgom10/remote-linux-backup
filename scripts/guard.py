@@ -5,34 +5,13 @@ from pathlib import Path
 from settings import PI, DEVICES, CONFIG, PLAN
 import telemetry
 
-# --- 1. Convert a fault into a service failure ---
-# This supervisor runs for copy, verification and sync. FAILED means the guard
-# exits unsuccessfully. systemd then stops remaining processes in the unit.
-# Hardware faults always end this invocation, including while waiting to retry.
-def check(ok, reason):
-    """Turn a violated hardware invariant into an immediate guard failure."""
-    if not ok:
-        raise SystemExit('FAILED guard: ' + reason)
+from hardware import check, output, sensors as pi_sensors
 
-def output(*args):
-    """Read one hardware utility result within a bounded wait."""
-    return subprocess.check_output(args, text=True, timeout=5).strip()
 
-# --- 2. Check current hardware conditions ---
-# Pi temperatures arrive in thousandths of a degree. The low four bits of
-# get_throttled describe current conditions. Upper historical bits may stay set
-# after a past event and should not block an otherwise healthy run.
 def sensors(log):
-    """Check current Pi temperature and power flags independently of the worker."""
-    if not PI:
-        return None, None
-    temp = int(Path('/sys/class/thermal/thermal_zone0/temp').read_text())
-    flags = output('vcgencmd','get_throttled')
-    if log:
-        print(f'CPU {temp/1000:.2f} C {flags}',flush=True)
-    check(0 < temp < 75000, f'CPU {temp/1000:.2f} C')
-    check(not (int(flags.split('=')[1],16) & 15), flags)
-    return temp/1000,flags
+    """Only use Pi hardware tools on an explicitly configured Pi host."""
+    return pi_sensors(log,output) if PI else (None,None)
+
 
 # --- 3. Fingerprint each mount ---
 # The UUID confirms the expected filesystem. The mount ID and device numbers

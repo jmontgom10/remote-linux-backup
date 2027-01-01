@@ -15,7 +15,7 @@ def head(db):
 def verified(db):
     """An old success cannot hide a newer failure or a change of placement."""
     require(not db.execute("""SELECT 1 FROM paths p JOIN versions v USING(version_id)
-                WHERE (location='current' AND provenance='MIGRATION_OBSERVED') OR
+                WHERE
                 (SELECT outcome FROM observations o WHERE o.path_id=p.path_id
                  AND o.mapping_generation=p.generation_id ORDER BY o.rowid DESC LIMIT 1)
                  IS NOT 'match' LIMIT 1""").fetchone(),'Missing local evidence')
@@ -33,8 +33,8 @@ def clear(db):
 def manifest(db):
     """Stream the logical content in stable order, excluding device-specific evidence."""
     digest = sha256()
-    rows = db.execute("""SELECT p.*,v.generation_id, size_bytes,hex(sha256),source_created_ns,
-                         source_modified_ns,source_changed_ns,provenance,accepted_at
+    rows = db.execute("""SELECT p.*,v.generation_id, size_bytes,hex(sha256),v.source_created_ns,
+                         v.source_modified_ns,v.source_changed_ns,provenance,accepted_at
                          FROM paths p JOIN versions v USING(version_id) ORDER BY p.path_id""")
     for row in rows:
         digest.update(json.dumps(tuple(row),separators=(',',':')).encode()+b'\n')

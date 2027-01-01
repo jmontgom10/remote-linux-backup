@@ -1,0 +1,6 @@
+#!/usr/bin/python3 -B
+"""Preview only. Never import the installed job runner or activate systemd."""
+from engine.preview import main
+
+if __name__=='__main__':
+    raise SystemExit(main())

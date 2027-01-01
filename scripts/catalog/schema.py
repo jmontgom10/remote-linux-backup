@@ -1,15 +1,15 @@
-"""Format 2 adds a distinct provenance for the direct Windows executable."""
+"""Development schema for per-path source snapshots and immutable content."""
 
-FORMAT = 2
+FORMAT = 3
 APP_ID = 0x4C424B50  # LBKP distinguishes our files from unrelated SQLite databases.
 
 # The generation pointer is local. Matching peer acknowledgements are a
 # separate fact. A missing acknowledgement survives an otherwise clean exit.
-FORMAT_ONE = """
+DDL = """
 CREATE TABLE generations (
  generation_id TEXT PRIMARY KEY,
  parent_id TEXT REFERENCES generations,
- kind TEXT NOT NULL CHECK(kind IN ('baseline','sync','migration','recovery')),
+ kind TEXT NOT NULL CHECK(kind IN ('baseline','sync','recovery')),
  state TEXT NOT NULL CHECK(state IN ('pending','committed','failed','abandoned')),
  config_digest BLOB NOT NULL CHECK(length(config_digest)=32),
  inventory_digest BLOB NOT NULL CHECK(length(inventory_digest)=32),
@@ -37,7 +37,7 @@ CREATE TABLE versions (
  sha256 BLOB NOT NULL CHECK(length(sha256)=32),
  source_created_ns INTEGER, source_modified_ns INTEGER, source_changed_ns INTEGER,
  provenance TEXT NOT NULL CHECK(provenance IN
- ('SOURCE_POWERSHELL','SOURCE_SFTP','MIGRATION_OBSERVED')),
+ ('SOURCE_WINDOWS','SOURCE_POWERSHELL','SOURCE_SFTP')),
  accepted_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX move_candidates ON versions(sha256,size_bytes);
@@ -52,6 +52,8 @@ CREATE TABLE paths (
  location TEXT NOT NULL CHECK(location IN ('current','history')),
  generation_id TEXT NOT NULL REFERENCES generations,
  archive_generation TEXT REFERENCES generations, archived_at INTEGER, expires_at INTEGER,
+ source_created_ns INTEGER, source_modified_ns INTEGER, source_changed_ns INTEGER,
+ source_identity TEXT,
  UNIQUE(path_id,version_id),
  CHECK((location='current' AND archive_generation IS NULL AND archived_at IS NULL AND expires_at IS NULL)
  OR (location='history' AND archive_generation IS NOT NULL AND archived_at IS NOT NULL
@@ -77,7 +79,7 @@ CREATE TABLE observations (
  observed_sha256 BLOB CHECK(length(observed_sha256)=32),
  device_id INTEGER, inode INTEGER, size_bytes INTEGER, mtime_ns INTEGER, ctime_ns INTEGER,
  checked_at INTEGER NOT NULL,
- check_type TEXT NOT NULL CHECK(check_type IN ('baseline','sync','scrub','recovery','migration')),
+ check_type TEXT NOT NULL CHECK(check_type IN ('baseline','sync','scrub','recovery')),
  outcome TEXT NOT NULL CHECK(outcome IN ('match','mismatch','missing','read_error')),
  error TEXT, mapping_generation TEXT NOT NULL REFERENCES generations,
  FOREIGN KEY(path_id,version_id) REFERENCES paths(path_id,version_id)
@@ -120,5 +122,3 @@ CREATE TABLE incidents (
 ) STRICT;
 CREATE INDEX unresolved ON incidents(state);
 """
-
-DDL = FORMAT_ONE.replace("'SOURCE_POWERSHELL'", "'SOURCE_WINDOWS','SOURCE_POWERSHELL'")

@@ -23,16 +23,32 @@ def accept(db, generation, version, size, digest, provenance, accepted_at,
 
 def place(db, generation, path_id, version, path):
     """Publish a new current mapping. Archive any displaced path first."""
-    db.execute("INSERT INTO paths VALUES(?,?,?,?,'current',?,NULL,NULL,NULL)",
+    db.execute("INSERT INTO paths(path_id,version_id,relative_path,path_key,location,generation_id,archive_generation,archived_at,expires_at) VALUES(?,?,?,?,'current',?,NULL,NULL,NULL)",
                (path_id,version,path,relative(path),generation))
 
 
 def move(db, generation, path_id, path):
     """Update only the name after a verified move. Preserve the content ID."""
-    result = db.execute("""UPDATE paths SET relative_path=?,path_key=?,generation_id=?
+    result = db.execute("""UPDATE paths SET relative_path=?,path_key=?,generation_id=?,
+                           source_identity=NULL,source_created_ns=NULL,source_modified_ns=NULL,source_changed_ns=NULL
                            WHERE path_id=? AND location='current'""",
                         (path,relative(path),generation,path_id))
     require(result.rowcount==1,'Missing current path')
+
+
+def remember(db, generation, path_id, stamp):
+    """Refresh mutable source evidence without rewriting accepted version history.
+
+    Call after placing or moving a file. A new generation must also supply
+    fresh local evidence before publication. Unknown snapshots force a recheck.
+    """
+    result = db.execute("""UPDATE paths SET generation_id=?,source_created_ns=?,
+                        source_modified_ns=?,source_changed_ns=?,source_identity=?
+                        WHERE path_id=? AND location='current' AND version_id IN
+                        (SELECT version_id FROM versions WHERE size_bytes=?)""",
+                        (generation,stamp.created,stamp.modified,stamp.changed,stamp.identity,
+                         path_id,stamp.size))
+    require(result.rowcount==1,'Source size or mapping mismatch')
 
 
 def archive(db, generation, path_id, timestamp, days=30):

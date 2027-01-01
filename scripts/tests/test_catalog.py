@@ -11,7 +11,7 @@ import time
 import unittest
 
 from catalog import (Binding, CatalogError, check, connect, create, transaction,
-                     generations as gen, migrations, operations as ops, records as rec)
+                     generations as gen, snapshots, operations as ops, records as rec)
 
 HASH = sha256(b'abc').digest()
 STAMP = (8,12,3,44,55)
@@ -251,26 +251,17 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(db.execute('SELECT count(*) FROM observations').fetchone()[0],2)
         gen.clear(db)
 
-    def test_upgrade_preserves_old_snapshot(self):
+    def test_consistent_snapshot(self):
         start(self.db)
         with gen.publish(self.db,'g'):
             file(self.db)
         backup = self.base/'snapshot'
-        migrations.upgrade(self.db,backup,{2:lambda db:db.execute('ALTER TABLE catalog ADD COLUMN note TEXT')},3)
-        check(self.db,3)
-        with migrations.closing(migrations._connect(backup,True)) as saved:
+        snapshots.snapshot(self.db,backup)
+        with snapshots.closing(snapshots._connect(backup,True)) as saved:
             check(saved)
             self.assertEqual(gen.manifest(saved),gen.manifest(self.db))
         with self.assertRaises(FileExistsError):
-            migrations.snapshot(self.db,backup)
-
-    def test_failed_upgrade_rolls_back(self):
-        def fail(db):
-            db.execute('DROP TABLE scrub_state')
-            raise RuntimeError('simulated failure')
-        with self.assertRaises(RuntimeError):
-            migrations.upgrade(self.db,self.base/'snapshot',{2:fail},3)
-        check(self.db)
+            snapshots.snapshot(self.db,backup)
 
     def test_30000_synthetic_records(self):
         """Measure an isolated bulk load without imposing a hardware-specific deadline."""
