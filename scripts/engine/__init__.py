@@ -1,1 +1,1 @@
-"""Read-only inventories and proposals. There is deliberately no executor here."""
+"""Read-only planning and separate guarded primary publication primitives."""

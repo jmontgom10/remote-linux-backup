@@ -41,7 +41,7 @@ def manifest(db):
     return digest.digest()
 
 
-def begin(db, generation, kind, config, inventory, replicated):
+def begin(db, generation, kind, config, inventory, replicated, prepare=None):
     """Commit intent separately so a crash cannot erase the pending generation."""
     with transaction(db):
         clear(db)
@@ -58,6 +58,10 @@ def begin(db, generation, kind, config, inventory, replicated):
                       VALUES(?,?,?,'pending',?,?,?,?)""",
                    (generation,previous['generation_id'] if previous else None,kind,
                     config,inventory,replicated,now()))
+        # Persist the entire execution plan with its generation or neither.
+        # All source and device IO must finish before entering this callback.
+        if prepare is not None:
+            prepare()
 
 
 @contextmanager
