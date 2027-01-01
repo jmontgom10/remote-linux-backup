@@ -1,3 +1,4 @@
 /backup.toml
 __pycache__/
 *.pyc
+/scripts/integrity/workers/BackupHash.exe

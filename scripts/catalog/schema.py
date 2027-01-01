@@ -1,11 +1,11 @@
-"""Catalog format 1. Keep released DDL frozen when adding future migrations."""
+"""Format 2 adds a distinct provenance for the direct Windows executable."""
 
-FORMAT = 1
+FORMAT = 2
 APP_ID = 0x4C424B50  # LBKP distinguishes our files from unrelated SQLite databases.
 
 # The generation pointer is local. Matching peer acknowledgements are a
 # separate fact. A missing acknowledgement survives an otherwise clean exit.
-DDL = """
+FORMAT_ONE = """
 CREATE TABLE generations (
  generation_id TEXT PRIMARY KEY,
  parent_id TEXT REFERENCES generations,
@@ -120,3 +120,5 @@ CREATE TABLE incidents (
 ) STRICT;
 CREATE INDEX unresolved ON incidents(state);
 """
+
+DDL = FORMAT_ONE.replace("'SOURCE_POWERSHELL'", "'SOURCE_WINDOWS','SOURCE_POWERSHELL'")

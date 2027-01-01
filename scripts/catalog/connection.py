@@ -8,7 +8,7 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from .schema import APP_ID, DDL, FORMAT
+from .schema import APP_ID, DDL, FORMAT, FORMAT_ONE
 
 
 class CatalogError(Exception):
@@ -92,11 +92,11 @@ def _definitions(db):
         "SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")}
 
 
-@lru_cache(maxsize=1)
-def _expected():
+@lru_cache(maxsize=2)
+def _expected(version):
     """Build the format signature with the same SQLite runtime as the reader."""
     with closing(sqlite3.connect(':memory:')) as reference:
-        reference.executescript(DDL)
+        reference.executescript(FORMAT_ONE if version==1 else DDL)
         return _definitions(reference)
 
 
@@ -111,8 +111,8 @@ def check(db, version=FORMAT):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     require(set('catalog generations versions paths observations operations scrub_state incidents'.split())
             <= tables, 'Incomplete catalog schema')
-    if version==FORMAT:
-        require(_definitions(db)==_expected(),'Catalog schema differs from expected format')
+    if version in (1,FORMAT):
+        require(_definitions(db)==_expected(version),'Catalog schema differs from expected format')
 
 
 def create(binding):

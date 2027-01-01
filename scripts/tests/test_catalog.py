@@ -256,8 +256,8 @@ class CatalogTests(unittest.TestCase):
         with gen.publish(self.db,'g'):
             file(self.db)
         backup = self.base/'snapshot'
-        migrations.upgrade(self.db,backup,{1:lambda db:db.execute('ALTER TABLE catalog ADD COLUMN note TEXT')},2)
-        check(self.db,2)
+        migrations.upgrade(self.db,backup,{2:lambda db:db.execute('ALTER TABLE catalog ADD COLUMN note TEXT')},3)
+        check(self.db,3)
         with migrations.closing(migrations._connect(backup,True)) as saved:
             check(saved)
             self.assertEqual(gen.manifest(saved),gen.manifest(self.db))
@@ -269,7 +269,7 @@ class CatalogTests(unittest.TestCase):
             db.execute('DROP TABLE scrub_state')
             raise RuntimeError('simulated failure')
         with self.assertRaises(RuntimeError):
-            migrations.upgrade(self.db,self.base/'snapshot',{1:fail},2)
+            migrations.upgrade(self.db,self.base/'snapshot',{2:fail},3)
         check(self.db)
 
     def test_30000_synthetic_records(self):

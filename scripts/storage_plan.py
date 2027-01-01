@@ -87,7 +87,8 @@ def policies(data):
         section = data.setdefault(name,{})
         optional = set(defaults)
         if name=='integrity':
-            optional.add('full_check_calendar')
+            optional.update(('full_check_calendar','source_hash_method','windows_helper',
+                             'hash_workers','source_change_retries','source_change_delay_seconds'))
         table(section,name,(),optional)
         for key,default in defaults.items():
             value = section.setdefault(key,deepcopy(default))
@@ -101,6 +102,22 @@ def policies(data):
         calendar(data[section]['on_calendar'],section+'.on_calendar')
     if 'full_check_calendar' in data['integrity']:
         calendar(data['integrity']['full_check_calendar'],'integrity.full_check_calendar')
+    integrity = data['integrity']
+    moves = data['remote']['track_moves']
+    method = integrity.setdefault('source_hash_method','powershell' if moves else 'sftp')
+    require(method in ('windows','powershell','sftp'),'Unknown integrity.source_hash_method')
+    require(method!='sftp' or not moves,'SFTP hashing requires track_moves=false')
+    if method=='windows':
+        from integrity.windows import EXE
+        helper = integrity.get('windows_helper')
+        require(text(helper) and re.fullmatch(EXE,helper),'Expected absolute windows_helper path to BackupHash.exe')
+    else:
+        require('windows_helper' not in integrity,'windows_helper requires windows hashing')
+    for key,default,low,high in [('hash_workers',1,1,4),('source_change_retries',1,0,3),
+                                 ('source_change_delay_seconds',30,5,300)]:
+        value = integrity.setdefault(key,default)
+        require(type(value) is int and low<=value<=high,f'integrity.{key}: out of range')
+    require(method!='sftp' or integrity['hash_workers']==1,'SFTP does not launch Windows workers')
     d = data['deletion']
     require(0<=d['percent']<=100 and 0<=d['minimum']<=d['maximum']<=2**63-1,
             'deletion: invalid percent or bounds')
@@ -136,6 +153,13 @@ class Plan:
                 'Redundant targets validated. Replication requires Phase 6. No job started.')
         require(not self.data['recovery']['automatic_repair'],'Automatic repair is not implemented')
         require(not self.data['scrub']['enabled'],'Rolling scrubs require Phase 8. Set scrub.enabled=false for primary-only jobs.')
+        # The transitional writer still selects its hashing path via track_moves.
+        # Never silently substitute another provider for a Phase 4 selection.
+        expected = 'powershell' if self.data['remote']['track_moves'] else 'sftp'
+        policy = self.data['integrity']
+        require(policy['source_hash_method']==expected and policy['hash_workers']==1 and
+                policy['source_change_retries']==1 and policy['source_change_delay_seconds']==30,
+                'Custom Phase 4 integrity settings require the standalone subsystem until Phase 5.')
 
 
 def parse(raw):
