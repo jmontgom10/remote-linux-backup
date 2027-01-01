@@ -1,5 +1,10 @@
 # Backup test suite
 
+`test_pipeline.py` exercises [thermal scheduling and bounded workers](../../doc/v2/pipeline.md)
+with synthetic sensor readings, temporary catalogs, concurrent transfers,
+forced interruption, partial ETA and committed progress. Run
+`./scripts/run-tests.sh -k Pipeline` for focused checks. No hardware benchmark runs.
+
 `test_publication.py` exercises [primary publication and recovery](../../doc/v2/publication.md)
 on real temporary files. It kills only disposable child workers at named
 boundaries, tests interrupted swaps and archive-first recovery, and checks

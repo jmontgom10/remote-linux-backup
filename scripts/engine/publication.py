@@ -41,7 +41,68 @@ def complete(job, row, data, local, archived=None):
     job.event('after_sql')
 
 
-def publish(job, row):
+def admit(job, row):
+    """Coordinator checks the original layout before authorizing any worker."""
+    store = job.store
+    data = json.loads(row['source_identity'])
+    name = row['target_path']
+    job.stable(name, data)
+    current = store.path('current/' + name, True)
+    old = data['local']
+    if old:
+        history = store.path('history/' + row['generation_id'] + '/' + name, True)
+        require(not history.exists(), 'History collision')
+    require(identity(current) == tuple(old) if old else not current.exists(),
+            'Unplanned current state')
+    candidate = store.path(row['staging_path'] + '/candidate')
+    if row['phase'] == 'pending':
+        require(not candidate.parent.exists(), 'Staging collision')
+        operations.advance(job.db, row['operation_id'], 'copying')
+    else:
+        require(row['phase'] == 'copying', 'Unexpected transfer phase')
+    return candidate.exists()
+
+
+def counter(job, name, stage):
+    """Convert block deltas to absolute positions for one worker."""
+    position = 0
+
+    def report(count):
+        nonlocal position
+        position += count
+        job.progress.update(name, stage, position)
+
+    return report
+
+
+def receive(job, row):
+    """Transfer worker owns only its private partial, never a catalog handle."""
+    data = json.loads(row['source_identity'])
+    size = data['stamp']['size']
+    name = row['target_path']
+
+    def write(stream):
+        """Independent copy for duplicate bytes. Never link writable files."""
+        if data['action'] == 'REUSED':
+            source = job.store.path('current/' + row['source_path'])
+            job.store.check(source, row['expected_digest'], size, data['reuse_stamp'])
+            with source.open('rb') as incoming:
+                shutil.copyfileobj(incoming, stream, 256 * 1024)
+        else:
+            job.transfer(name, stream)
+
+    job.store.receive(row['staging_path'], size, write, counter(job, name, 'transfer'))
+
+
+def verify(job, row):
+    """Return the identity of the independently checked, closed candidate."""
+    path = job.store.path(row['staging_path'] + '/candidate')
+    size = json.loads(row['source_identity'])['stamp']['size']
+    return job.store.check(path, row['expected_digest'], size,
+                           report=counter(job, row['target_path'], 'verify'))
+
+
+def publish(job, row, proven=None):
     """Recognize all reachable copy layouts before attempting another mutation.
 
     A new file has no predecessor. For a replacement the old inode is
@@ -68,34 +129,13 @@ def publish(job, row):
     history = store.path('history/'+row['generation_id']+'/'+name,True) if old else None
     old_hash = bytes.fromhex(data['old_digest']) if old else None
 
-    # No publication can have occurred before verified was committed.
-    # A complete candidate can survive a crash before that SQL boundary.
-    if phase in ('pending','copying'):
-        require(not history or not history.exists(),'History collision')
-        require(identity(current)==tuple(old) if old else not current.exists(),
-                'Unplanned current state')
-        if phase=='pending':
-            require(not candidate.parent.exists(),'Staging collision')
-            operations.advance(db,op,'copying')
-        if not candidate.exists():
-            def write(stream):
-                """Independent copy for duplicate bytes. Never link writable files."""
-                if data['action']=='REUSED':
-                    source = store.path('current/'+row['source_path'])
-                    store.check(source,expected,size,data['reuse_stamp'])
-                    with source.open('rb') as incoming:
-                        shutil.copyfileobj(incoming,stream,256*1024)
-                else:
-                    job.transfer(name,stream)
-            job.space(size)
-            store.receive(slot,size,write)
-        job.stable(name,data)
-        proven = store.check(candidate,expected,size)
-        operations.advance(db,op,'verified')
+    # A worker's result can advance only this exact candidate. Recovery
+    # without a live worker result must re-read the file below.
+    if proven is not None:
+        require(identity(candidate) == proven, 'Staged identity changed')
+        operations.advance(db, op, 'verified')
         job.event('verified')
         phase = 'verified'
-    else:
-        proven = None
 
     # Exchange is preferred. If the filesystem lacks it, archive first
     # with NOREPLACE. The resulting empty current slot is recoverable.

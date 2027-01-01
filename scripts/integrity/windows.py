@@ -23,7 +23,7 @@ def decode(value):
     return Stamp(int(value[48:64],16),times[1],times[0],times[2],value[64:])
 
 
-def exchange(command, payload, deadline, receive):
+def exchange(command, payload, deadline, receive, cancel=None):
     """Stream bounded ASCII events without blocking on SSH startup or stderr.
 
     Keep stdin open until the remote process exits. EOF is its cancellation
@@ -42,7 +42,9 @@ def exchange(command, payload, deadline, receive):
                     left = end-time.monotonic()
                     if left<=0:
                         raise TimeoutError('SSH deadline')
-                    for key,_ in sel.select(left):
+                    if cancel is not None and cancel.is_set():
+                        raise RuntimeError('Cancelled Windows query')
+                    for key,_ in sel.select(min(left,.25) if cancel is not None else left):
                         pipe = key.fileobj
                         if pipe is child.stdin:
                             payload = payload[pipe.write(payload[:4096]):]
@@ -88,6 +90,7 @@ class Windows:
             raise ValueError('Expected Windows source root')
         relative(self.root[3:])
         self.progress = progress
+        self.cancel = None
         self.ssh = ['ssh','-F','/dev/null','-T','-oBatchMode=yes','-oIdentitiesOnly=yes',
                     '-oStrictHostKeyChecking=yes','-oConnectTimeout=10','-oServerAliveInterval=15',
                     '-oServerAliveCountMax=3','-oUserKnownHostsFile="'+str(Path(remote['known_hosts']).expanduser())+'"',
@@ -143,11 +146,18 @@ class Windows:
                         raise ValueError('Invalid worker reply')
 
                 try:
-                    exchange(cmd,header+line,TIMEOUT[action]+10,receive)
+                    args = (cmd,header+line,TIMEOUT[action]+10,receive)
+                    if self.cancel is None:
+                        exchange(*args)
+                    else:
+                        exchange(*args,self.cancel)
                 except (TimeoutError,subprocess.TimeoutExpired):
                     if attempt==len(RETRIES):
                         raise
-                    time.sleep(RETRIES[attempt])
+                    if self.cancel is None:
+                        time.sleep(RETRIES[attempt])
+                    elif self.cancel.wait(RETRIES[attempt]):
+                        raise RuntimeError('Cancelled Windows retry')
                     continue
                 if len(records)!=len(names):
                     raise ValueError('Incomplete worker reply')

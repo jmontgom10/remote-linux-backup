@@ -73,7 +73,9 @@ DEFAULTS = {
     'scrub':dict(enabled=True,on_calendar='*-*-* 02:00:00',target_coverage_days=30,
                  maximum_duration_minutes=90,include_history=True),
     'pipeline':dict(transfer_workers=1,verification_workers=1,staging_files=4,
-                    staging_mib=512,reuse_local_content=True),
+                    staging_mib=512,reuse_local_content=True,max_transfer_mib_s=8),
+    'thermal':dict(target_c=67,cooldown_c=73,resume_c=70,resume_seconds=60,
+                   maximum_cooldown_minutes=15),
     'retention':dict(days=30),
     'deletion':dict(percent=5,minimum=1,maximum=100),
     'redundancy':dict(failure_policy='strict'),
@@ -101,8 +103,14 @@ def policies(data):
                 require(0<value<= (100 if name=='dashboard' else 2**63-1),
                         f'{name}.{key}: out of range')
     for key,low,high in [('transfer_workers',1,4),('verification_workers',1,2),
-                         ('staging_files',1,32),('staging_mib',64,8192)]:
+                         ('max_transfer_mib_s',1,8),('staging_files',1,32),('staging_mib',64,8192)]:
         require(low<=data['pipeline'][key]<=high,f'pipeline.{key}: out of range')
+    thermal = data['thermal']
+    require(10<=thermal['target_c']<=68,'Expected thermal.target_c in 10..68')
+    require(thermal['target_c']<thermal['resume_c']<thermal['cooldown_c']<75,
+            'Expected thermal.target_c < resume_c < cooldown_c < 75')
+    require(thermal['resume_seconds']<60*thermal['maximum_cooldown_minutes'],
+            'Resume interval must fit within cooldown timeout')
     for section in ('schedule','scrub'):
         calendar(data[section]['on_calendar'],section+'.on_calendar')
     if 'full_check_calendar' in data['integrity']:
@@ -154,7 +162,11 @@ class Plan:
     def executable(self):
         """Do not let the transitional engine silently drop requested protections."""
         require(self.selected(),'No enabled pairs')
-        require(self.data['pipeline']==DEFAULTS['pipeline'],'Custom pipeline settings require Phase 5E')
+        require(self.data['pipeline']==DEFAULTS['pipeline'],
+                'Custom pipeline settings require service integration')
+        require(self.data['thermal']==DEFAULTS['thermal'] and
+                all(d['io_policy']=='auto' for d in self.storage),
+                'Custom thermal and I/O policies require service integration')
         require(not any(p['enabled'] and 'redundant' in p for p in self.data['pair']),
                 'Redundant targets validated. Replication requires Phase 6. No job started.')
         require(not self.data['recovery']['automatic_repair'],'Automatic repair is not implemented')
@@ -205,7 +217,9 @@ def parse(raw):
         if extra:
             table(device,label,('mount','uuid'))
         else:
-            table(device,label,('name','mount','uuid','root'),('minimum_free_gib',))
+            table(device,label,('name','mount','uuid','root'),('minimum_free_gib','io_policy'))
+            require(device.setdefault('io_policy','auto') in ('auto','sequential','concurrent'),
+                    f'{label}.io_policy: invalid policy')
         mount = directory(device['mount'],label+'.mount',True)
         uuid = device['uuid']
         require(text(uuid) and uuid==uuid.strip() and uuid.lower() not in uuids,

@@ -1,6 +1,6 @@
 # Remote Linux Backup
 
-**Version 2 · Stages 5C and 5D** add [guarded staging and recovery](doc/v2/publication.md)
+**Version 2 · Stages 5E.1 and 5E.2** add a [bounded pipeline](doc/v2/pipeline.md) to [guarded staging and recovery](doc/v2/publication.md)
 as a separate library. [Read-only backup-plan](doc/v2/planning.md) and
 [standalone source verification](doc/v2/integrity.md) remain available
 alongside [SQLite catalogs](doc/v2/database.md) and [multiple devices](doc/v2/phase-2.md).

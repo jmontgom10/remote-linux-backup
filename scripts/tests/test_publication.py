@@ -39,7 +39,7 @@ class Source:
         stream.write(self.data[name])
 
 
-class Publication(TestCase):
+class PublicationFixture(TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -114,6 +114,8 @@ class Publication(TestCase):
                 os._exit(4)
         self.assertEqual(os.waitpid(pid,0)[1],signal.SIGKILL,boundary)
 
+
+class Publication(PublicationFixture):
     def test_forced_death_at_publication_boundaries(self):
         for step in ('intent','partial','staged','verified','before_publish','after_publish',
                      'during_archive','during_sql','after_sql','before_generation'):
@@ -181,6 +183,8 @@ class Publication(TestCase):
                 self.assertIsNone(self.job().run())
 
     def test_reuse_completed_files_on_later_transfer_failure(self):
+        # Force a commit between the two downloads even on a grouped HDD.
+        self.config.data['pipeline']['staging_files'] = 1
         self.source.data['b'] = b'hello'
         def broken(name,output):
             if name=='b':

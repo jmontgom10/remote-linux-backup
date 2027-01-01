@@ -2,7 +2,7 @@
 
 [Read-only planning](planning.md) · [Catalog](database.md) · [Recovery policy](database-recovery.md)
 
-This is a serial Python library for a single enrolled primary pair. No shell
+The [bounded pipeline](pipeline.md) drives this Python library for a single enrolled primary pair. No shell
 command invokes the new writer. `backup-plan` is still read-only. Do not
 start production services to test this library. The installed engine, service
 hold, user configuration and development mirror are independent of these tests.
@@ -47,8 +47,8 @@ a write authorization.
 The job checks the real safety hold before locking, during writes and before
 publication. It never removes the hold. Locks cover the first active storage
 root and then the pair directory. The job compares binding, mount instance,
-device and root inode, enforces space checks, and uses the existing adaptive
-local hash reader in Pi mode. The directory locks coordinate these library
+device and root inode, enforces space checks, and shares one adaptive budget across
+all local hashes and writes in Pi mode. The directory locks coordinate these library
 writers. Keep other writers, services and Samba clients out of the private
 tree. Full service integration remains Stage 5F.
 
@@ -114,7 +114,7 @@ new baseline to bypass a failed check. A hold blocks retries as well.
 ## Scope boundaries
 
 The library does not run automatic retries, arm timers or replace the
-existing backup commands. Stage 5E adds pipeline scheduling. Stage 5F
+existing backup commands. Stage 5F
 connects the transport and service lifecycle. Redundant publication belongs
 to Phase 6. Plans containing unmatched source deletions are refused until
 Phase 7. Replacement history is retained now, without expiry or pruning.

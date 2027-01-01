@@ -74,6 +74,7 @@ content. Keep source reconciliation independent of a local scrub.
 | `storage.name` | string | Required unique storage identifier |
 | `storage.mount` | string | Required absolute Linux mountpoint |
 | `storage.uuid` | string | Required exact filesystem UUID, unique across storage entries |
+| `storage.io_policy` | string | `auto`, `sequential` or `concurrent`. Defaults to `auto` |
 | `storage.root` | string | Required dedicated absolute directory strictly below the mount |
 | `storage.minimum_free_gib` | integer | `0`, nonnegative reserve in 2³⁰-byte units. The example sets 100 explicitly |
 | `pair.name` | string | Required unique pair identifier |
@@ -105,16 +106,29 @@ does not qualify as redundancy.
 
 ## Pipeline
 
-See the [planner guide](planning.md). Stages 5A and 5B validate these
-settings. Worker and staging limits apply when pipeline execution arrives.
+The [Stage 5E library](pipeline.md) applies these settings. Only local reuse
+affects the [read-only planner](planning.md). Custom pipeline, thermal or
+device policies are refused by the transitional service writer.
 
 | Field | Type | Default and limits |
 | --- | --- | --- |
+| `pipeline.max_transfer_mib_s` | integer | 8, range 1–8 across all transfers |
 | `pipeline.transfer_workers` | integer | 1, range 1–4 |
 | `pipeline.verification_workers` | integer | 1, range 1–2 |
 | `pipeline.staging_files` | integer | 4, range 1–32 |
 | `pipeline.staging_mib` | integer | 512, range 64–8192 |
 | `pipeline.reuse_local_content` | boolean | true, allow verified local copies for duplicates |
+
+| Thermal field | Default | Constraint |
+| --- | --- | --- |
+| `thermal.target_c` | 67 | 10–68, shifts the three lower bands |
+| `thermal.resume_c` | 70 | Above target and below cooldown |
+| `thermal.cooldown_c` | 73 | Below the fixed 75 °C trip |
+| `thermal.resume_seconds` | 60 | Continuous cool interval shorter than timeout |
+| `thermal.maximum_cooldown_minutes` | 15 | Maximum pause before job failure |
+
+All thermal fields are positive integers. Temperature control requires
+`monitor.raspberry_pi = true`. The byte limit also applies on other hosts.
 
 ## Protection and display policies
 

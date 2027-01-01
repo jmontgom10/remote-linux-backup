@@ -14,16 +14,23 @@ from integrity.verification import identity
 class Sink:
     """Expose only bounded writes to the transport. Stop on a hold or oversized stream."""
 
-    def __init__(self, output, size, guard):
+    def __init__(self, output, size, guard, budget, report):
+        self.budget, self.report = budget, report
         self.output,self.remaining,self.guard = output,size,guard
 
     def write(self, block):
         """Limit each write to the outstanding source size and recheck the guard."""
         self.guard()
         require(len(block)<=self.remaining,'Oversized transfer')
-        count = self.output.write(block)
-        self.remaining -= count
-        return count
+        view = memoryview(block)
+        for offset in range(0, len(view), 256 * 1024):
+            piece = view[offset:offset + 256 * 1024]
+            with self.budget.block('write', len(piece)):
+                self.guard()
+                require(self.output.write(piece) == len(piece), 'Short write')
+            self.remaining -= len(piece)
+            self.report(len(piece))
+        return len(view)
 
     def flush(self):
         """Permit a transport to drain buffers. Store owns close and fsync."""
@@ -59,10 +66,11 @@ def rename(source, target, exchange=False):
 class Store:
     """All paths are below one locked, validated pair root. No links or submounts."""
 
-    def __init__(self, root, read, guard, event):
+    def __init__(self, root, budget, guard, event):
+        self.budget = budget
         self.root = Path(root)
         self.device = self.root.stat().st_dev
-        self.read,self.guard,self.event = read,guard,event
+        self.read,self.guard,self.event = budget.digest,guard,event
 
     def tidy(self, slot):
         """Retire only empty private slots. Unexpected evidence must survive."""
@@ -95,14 +103,14 @@ class Store:
                 require(stat.S_ISDIR(info.st_mode),f'Invalid parent {path}')
         return path
 
-    def check(self, path, expected, size, previous=None):
+    def check(self, path, expected, size, previous=None, report=None):
         """Prove content and stable identity. Never infer success from a filename."""
         self.guard()
         self.path(path.relative_to(self.root).as_posix())
         stamp = identity(path)
         if previous is not None:
             require(tuple(previous)==stamp,f'Unexpected local edit at {path}')
-        if (stamp[2]!=size or bytes.fromhex(self.read(path,None))!=expected
+        if (stamp[2]!=size or bytes.fromhex(self.read(path,report))!=expected
                 or identity(path)!=stamp):
             raise Mismatch(str(path))
         return stamp
@@ -117,7 +125,7 @@ class Store:
             require(identity(dst)==swap,'Changed exchange target')
         return rename(src,dst,swap is not None)
 
-    def receive(self, slot, size, write):
+    def receive(self, slot, size, write, report):
         """Download once into an exclusive partial. Only a closed file becomes staged.
 
         After a crash the partial is untrusted. Restart that file from byte
@@ -133,7 +141,7 @@ class Store:
             flush(partial.parent)
         self.guard()
         with partial.open('xb') as output:
-            write(Sink(output,size,self.guard))
+            write(Sink(output,size,self.guard,self.budget,report))
             output.flush()
             os.fsync(output.fileno())
         stamp = identity(partial)

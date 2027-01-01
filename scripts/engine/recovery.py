@@ -1,4 +1,4 @@
-"""Serial primary publication and file-level recovery for Stages 5C and 5D.
+"""Guarded primary publication and file-level recovery.
 
 The caller supplies a pre-enrolled binding, a complete source scanner,
 a Phase 4 provider and a streaming transport. There is no service entry
@@ -11,20 +11,21 @@ import fcntl
 from hashlib import sha256
 import json
 import os
-import time
+from copy import copy
 from pathlib import Path
 
 from catalog import connect, generations, operations, uid
 from catalog.connection import require
 from hardware import sensors
-from integrity import Reference, Stamp
-from integrity.verification import identity, reader
+from integrity import Stamp
+from integrity.verification import identity
+from integrity.windows import Windows
 from storage_checks import capacity, preflight
 from .inventory import local, unique
 from .planner import plan
 from .preview import HOLD, snapshot
-from .publication import publish
-from .relocation import relocate
+from .budget import Budget
+from .pipeline import Pipeline, reference
 from .staging import Store
 
 
@@ -58,18 +59,38 @@ def fingerprint(value):
 class Job:
     """Single coordinator under the pair lock. No automatic retry of failed jobs."""
 
-    def __init__(self, config, spec, binding, scan, provider, transfer, event=lambda point:None):
+    def __init__(self, config, spec, binding, scan, provider, transfer, event=lambda point:None, report=None):
         self.config,self.spec,self.binding = config,spec,binding
         self.scan,self.provider,self.transfer,self.event = scan,provider,transfer,event
         self.root = Path(spec['destination'])
         self.device = config.owners[self.root]
         self.pi = config.data['monitor']['raspberry_pi']
-        self.sample_at = 0
+        self.report = report
+        self.progress = None
+        self.budget = Budget(config.data, sensors if self.pi else None, self.inspect_storage)
+        if isinstance(provider, Windows):
+            # A job owns its cancellation event. Leave the caller's adapter reusable.
+            self.provider = copy(provider)
+            self.provider.cancel = self.budget.cancel
+
+            def position(name, count):
+                """Preserve caller instrumentation alongside partial ETA credit."""
+                if self.progress:
+                    self.progress.update(name, 'hash', count)
+                if provider.progress:
+                    provider.progress(name, count)
+
+            self.provider.progress = position
         self.policy = fingerprint(config.data)
         self.mounted = mount_identity(self.root)
-        self.store = Store(self.root,reader(self.pi),self.guard,event)
+        self.store = Store(self.root,self.budget,self.guard,event)
 
     def guard(self):
+        """Check the shared failure latch as well as the live storage identity."""
+        self.budget.check()
+        self.inspect_storage()
+
+    def inspect_storage(self):
         """Fail closed even on a dangling hold link. Never modify a safety hold."""
         try:
             HOLD.lstat()
@@ -79,11 +100,6 @@ class Job:
             require(False,'Safety hold active')
         require(self.root.resolve()==self.root and mount_identity(self.root)==self.mounted,
                 'Storage changed during publication')
-        # Block writes on every hold or remount check, but avoid starting
-        # vcgencmd for every 256 KiB block of a large file.
-        if self.pi and time.monotonic()>=self.sample_at:
-            sensors(False)
-            self.sample_at = time.monotonic()+3
 
     def space(self, size):
         """Recheck free space for the current file in addition to the whole plan."""
@@ -104,7 +120,7 @@ class Job:
         return incoming,fingerprint([{n:asdict(s) for n,s in incoming.items()},sorted(folders)])
 
     def prepare(self, incoming, inventory):
-        """Replan under lock. Resolve every candidate digest before recording intent."""
+        """Replan under lock. Defer hashes that do not affect classification."""
         files,dirs,old,token = snapshot(self.spec,self.config)
         cached = {}
         def query(sizes):
@@ -125,9 +141,6 @@ class Job:
         if not actions:
             return None
         self.space(proposal.additional)
-        needed = {a.name:a.size for a in actions if a.name not in cached}
-        if needed:
-            query(needed)
         require(self.inventory()[1]==inventory,'Source changed during planning')
         require(snapshot(self.spec,self.config)[0]==files,'Local inventory changed')
         generation = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-')+uid()
@@ -138,17 +151,19 @@ class Job:
         def journal():
             """One transaction for generation and intent. No network calls here."""
             for a in actions:
-                ref = cached[a.name]
-                require(isinstance(ref,Reference) and ref.stamp==incoming[a.name]
-                        and ref.provenance in ('SOURCE_WINDOWS','SOURCE_POWERSHELL','SOURCE_SFTP'),
-                        'Missing stable reference')
+                ref = cached.get(a.name)
+                if ref is not None:
+                    reference(ref, incoming[a.name])
+                else:
+                    require(a.kind in ('NEW','MODIFIED'), 'Missing planning reference')
                 kind = {'MOVED':'move','METADATA_ONLY':'verify'}.get(a.kind,'copy')
                 key = a.origin if kind=='move' else a.name
                 previous = existing.get(key)
                 if kind!='copy':
                     require(ref.digest==old[key].digest,'Inconsistent source reference')
                 op = uid()
-                data = dict(action=a.kind,stamp=asdict(ref.stamp),method=ref.provenance,
+                data = dict(action=a.kind,stamp=asdict(incoming[a.name]),
+                            method=ref.provenance if ref else None,
                             local=files.get(key),path_id=previous['path_id'] if previous else None,
                             old_digest=old[key].digest.hex() if previous else None,
                             days=self.config.data['retention']['days'],cycle=cycles.get(a.name),
@@ -156,31 +171,14 @@ class Job:
                 operations.intent(self.db,generation,op,kind,data,source=a.origin or a.name,
                                   target=a.name,staging='.backup/staging/'+op,
                                   old=previous['version_id'] if previous else None,
-                                  new=uid() if kind=='copy' else previous['version_id'],expected=ref.digest)
+                                  new=uid() if kind=='copy' else previous['version_id'],
+                                  expected=ref.digest if ref else None)
 
         self.guard()
         generations.begin(self.db,generation,'sync' if token[2] else 'baseline',
                           self.policy,inventory,False,journal)
         self.event('intent')
         return generation
-
-    def execute(self, generation):
-        """Group only dependent swaps. Completed work is never redownloaded."""
-        groups = {}
-        for row in operations.unfinished(self.db):
-            op = row['operation_id']
-            require(row['generation_id']==generation and row['kind'] in ('move','copy','verify')
-                    and row['staging_path']=='.backup/staging/'+op
-                    and len(op)==32 and all(c in '0123456789abcdef' for c in op),
-                    'Unrecognized pending operation')
-            cycle = json.loads(row['source_identity'])['cycle']
-            groups.setdefault((bool(cycle),cycle or op),[]).append(row)
-        for group in groups.values():
-            self.guard()
-            if group[0]['kind']=='move':
-                relocate(self,group)
-            else:
-                publish(self,group[0])
 
     def reconcile(self, incoming, generation, resuming=False):
         """Check previously completed files by their verified post-rename identities.
@@ -243,7 +241,7 @@ class Job:
                 and self.binding.pair_root==str(self.root),'Invalid primary binding')
         require(fingerprint(self.config.data)==self.policy,'Configuration changed')
         mounts = preflight(self.config)
-        with locked(self.config.storage[0]['root']), locked(self.root):
+        with locked(self.config.storage[0]['root']), locked(self.root), self.budget.monitor():
             self.guard()
             with connect(self.binding) as self.db:
                 incoming,inventory = self.inventory()
@@ -260,7 +258,7 @@ class Job:
                     generation = self.prepare(incoming,inventory)
                     if not generation:
                         return None
-                self.execute(generation)
+                Pipeline(self, generation, mounts).run()
                 self.event('before_generation')
                 require(self.inventory()[1]==inventory,'Inventory changed before commit')
                 self.reconcile(incoming,generation)

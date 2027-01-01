@@ -27,12 +27,20 @@ source_change_delay_seconds = 30
 # full_check_calendar = 'Sun *-*-* 02:00:00'
 
 [pipeline]
-# Only reuse_local_content affects planning. Worker limits apply in Stage 5E.
+# Stage 5E library only. The installed service does not use these limits.
+max_transfer_mib_s = 8
 transfer_workers = 1
 verification_workers = 1
 staging_files = 4
 staging_mib = 512
 reuse_local_content = true
+
+[thermal]
+target_c = 67
+cooldown_c = 73
+resume_c = 70
+resume_seconds = 60
+maximum_cooldown_minutes = 15
 
 [scrub]
 enabled = true
@@ -70,6 +78,7 @@ mount = '/mnt/storage-hdd01'
 uuid = '00000000-0000-4000-8000-000000000001'
 root = '/mnt/storage-hdd01/backups/MONTGOMERY-DESK'
 minimum_free_gib = 100
+io_policy = 'auto'
 
 [[storage]]
 name = 'samsung'
@@ -77,6 +86,7 @@ mount = '/mnt/storage-ssd01'
 uuid = '00000000-0000-4000-8000-000000000002'
 root = '/mnt/storage-ssd01/backups/MONTGOMERY-DESK'
 minimum_free_gib = 100
+io_policy = 'auto'
 
 [[pair]]
 name = 'nas-backup'

@@ -1,6 +1,6 @@
 # Version 2 · Implementation roadmap
 
-**Stages 5C and 5D implemented.** See [staging and recovery](publication.md)
+**Stages 5E.1 and 5E.2 implemented.** See [pipeline scheduling](pipeline.md), [staging and recovery](publication.md)
 and [read-only planning](planning.md). [Source verification](integrity.md) and the
 [SQLite catalog library](database.md) are isolated
 from live jobs. See [storage and configuration checks](phase-2.md) for supported
@@ -72,7 +72,9 @@ Windows. Neither command reads backup settings. For example,
 | 4 | Source-derived SHA-256 | Detect same-size corruption and source changes without a second SFTP download in PowerShell mode |
 | 5A–B | Read-only inventory and planning | Verify local reuse and estimate changes without mutation |
 | 5C–D | Serial staging, publication and recovery | Retain predecessors and reuse completed work after forced worker death |
-| 5E–F | Pipeline and integration | Coordinate thermal budgets and test the complete service on isolated pairs |
+| 5E.1–2 | Scheduling and bounded workers | Simulate heat, pressure, failures and recovery on isolated pairs |
+| 5E.3 | Hardware benchmarks | Separate approval for controlled storage and throughput measurements |
+| 5F | Service integration | Test the complete service on isolated pairs |
 | 6 | Redundant replication | Verify both independent reads against the accepted source digest |
 | 7 | History and deletion | Exercise deletion budgets, approvals, divergent histories and expiry |
 | 8 | Rolling scrubs | Resume after time limits and expose coverage debt with Windows offline |
