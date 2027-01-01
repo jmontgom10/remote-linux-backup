@@ -5,11 +5,13 @@ a Phase 4 provider and a streaming transport. There is no service entry
 point here. A read-only preview is never accepted as permission to write.
 """
 from dataclasses import asdict
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
 import json
 import os
+import time
 from pathlib import Path
 
 from catalog import connect, generations, operations, uid
@@ -37,6 +39,17 @@ def mount_identity(root):
         os.close(fd)
 
 
+@contextmanager
+def locked(root):
+    """Take a nonblocking directory lock without creating lock files."""
+    fd = os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
 def fingerprint(value):
     """Bind replay to the exact policy and inventory, independent of listing order."""
     return sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).digest()
@@ -51,17 +64,26 @@ class Job:
         self.root = Path(spec['destination'])
         self.device = config.owners[self.root]
         self.pi = config.data['monitor']['raspberry_pi']
+        self.sample_at = 0
         self.policy = fingerprint(config.data)
         self.mounted = mount_identity(self.root)
         self.store = Store(self.root,reader(self.pi),self.guard,event)
 
     def guard(self):
         """Fail closed even on a dangling hold link. Never modify a safety hold."""
-        require(not os.path.lexists(HOLD),'Safety hold active')
+        try:
+            HOLD.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            require(False,'Safety hold active')
         require(self.root.resolve()==self.root and mount_identity(self.root)==self.mounted,
                 'Storage changed during publication')
-        if self.pi:
+        # Block writes on every hold or remount check, but avoid starting
+        # vcgencmd for every 256 KiB block of a large file.
+        if self.pi and time.monotonic()>=self.sample_at:
             sensors(False)
+            self.sample_at = time.monotonic()+3
 
     def space(self, size):
         """Recheck free space for the current file in addition to the whole plan."""
@@ -160,14 +182,23 @@ class Job:
             else:
                 publish(self,group[0])
 
-    def reconcile(self, incoming, generation):
+    def reconcile(self, incoming, generation, resuming=False):
         """Check previously completed files by their verified post-rename identities.
 
         A crash after a per-file transaction leaves the old head pointer in
         place. Never commit the new head until all published paths reconcile.
         """
+        # Check all completed work before attempting any further publication.
+        # In-flight names may be between two durable locations. The specific
+        # operation must prove their layout before it can advance.
+        busy = set()
+        if resuming:
+            for row in operations.unfinished(self.db):
+                busy.add(row['target_path'])
+                if row['kind']=='move':
+                    busy.add(row['source_path'])
         current,_ = local(self.root/'current')
-        require(current.keys()==incoming.keys(),'Unexpected final path set')
+        require(current.keys()-busy==incoming.keys()-busy,'Unexpected final path set')
         rows = self.db.execute("""SELECT p.*,o.device_id,o.inode,o.size_bytes,o.mtime_ns,o.ctime_ns
             FROM paths p JOIN observations o ON o.rowid=(
                 SELECT max(rowid) FROM observations WHERE path_id=p.path_id
@@ -178,6 +209,8 @@ class Job:
             name = row['relative_path']
             stamp = tuple(row[k] for k in ('device_id','inode','size_bytes','mtime_ns','ctime_ns'))
             if row['location']=='current':
+                if name in busy:
+                    continue
                 expected = Stamp(stamp[2],row['source_modified_ns'],row['source_created_ns'],
                                  row['source_changed_ns'],row['source_identity'])
                 require(current.get(name)==stamp and incoming.get(name)==expected,
@@ -186,7 +219,9 @@ class Job:
             else:
                 path = self.store.path('history/'+generation+'/'+name)
                 require(identity(path)==stamp,'Archived version changed')
-        require(names==incoming.keys(),'Incomplete committed paths')
+        require(names==incoming.keys()-busy,'Incomplete committed paths')
+        if resuming:
+            return
         for row in self.db.execute("SELECT operation_id,staging_path FROM operations WHERE generation_id=?",
                                    (generation,)):
             require(row['staging_path']=='.backup/staging/'+row['operation_id']
@@ -195,7 +230,7 @@ class Job:
             self.store.tidy(row['staging_path'])
 
     def run(self):
-        """Serialize on the enrolled directory without creating a lock while held."""
+        """Serialize writers on the first active storage root, then the pair."""
         self.guard()
         remote = self.config.data['remote']
         require(self.spec in self.config.data['pair'] and self.spec['enabled']
@@ -208,9 +243,7 @@ class Job:
                 and self.binding.pair_root==str(self.root),'Invalid primary binding')
         require(fingerprint(self.config.data)==self.policy,'Configuration changed')
         mounts = preflight(self.config)
-        fd = os.open(self.root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
-        try:
-            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        with locked(self.config.storage[0]['root']), locked(self.root):
             self.guard()
             with connect(self.binding) as self.db:
                 incoming,inventory = self.inventory()
@@ -221,6 +254,8 @@ class Job:
                     require(not self.db.execute('SELECT 1 FROM incidents WHERE resolved_at IS NULL').fetchone(),
                             'Unresolved integrity incident')
                     generation = pending['generation_id']
+                    generations.verified(self.db)
+                    self.reconcile(incoming,generation,resuming=True)
                 else:
                     generation = self.prepare(incoming,inventory)
                     if not generation:
@@ -234,5 +269,3 @@ class Job:
                 with generations.publish(self.db,generation):
                     pass
                 return generation
-        finally:
-            os.close(fd)

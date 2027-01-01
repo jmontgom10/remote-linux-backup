@@ -256,3 +256,52 @@ class Publication(TestCase):
         with self.assertRaisesRegex(catalog.CatalogError,'Deletion'):
             self.job().run()
         self.assertEqual(self.a.read_bytes(),b'first')
+
+    def test_first_publication_dies_after_rename(self):
+        self.kill_at('after_publish')
+        self.assertEqual(self.a.read_bytes(),b'first')
+        self.job().run()
+        self.assertFalse(self.source.downloads)
+        self.assertIsNone(self.job().run())
+
+    def test_changed_completed_file_stops_remaining_work(self):
+        self.source.data['b'] = b'second'
+        self.kill_at('after_sql')
+        self.a.write_bytes(b'local edit')
+        with self.assertRaisesRegex(catalog.CatalogError,'Stale completed'):
+            self.job().run()
+        self.assertFalse(self.source.downloads)
+        self.assertFalse((self.root/'current/b').exists())
+
+    def test_competing_writer_cannot_start(self):
+        with recovery.locked(self.root.parent):
+            with self.assertRaises(BlockingIOError):
+                self.job().run()
+        self.assertFalse(self.a.exists())
+
+    def test_oversized_source_stops_before_publication(self):
+        self.replace()
+        with self.assertRaisesRegex(catalog.CatalogError,'Oversized'):
+            self.job(transfer=lambda n,out:out.write(b'oversized')).run()
+        self.assertEqual(self.a.read_bytes(),b'first')
+
+    def test_changed_during_transfer_preserves_current(self):
+        self.replace()
+        def edit(name,stream):
+            self.source.transfer(name,stream)
+            self.source.revision += 1
+        with self.assertRaisesRegex(catalog.CatalogError,'Source changed'):
+            self.job(transfer=edit).run()
+        self.assertEqual(self.a.read_bytes(),b'first')
+
+    def test_history_collision_cannot_overwrite(self):
+        self.replace()
+        self.kill_at('verified')
+        with catalog.connect(self.binding,readonly=True) as db:
+            generation = next(catalog.operations.unfinished(db))['generation_id']
+        destination = self.root/'history'/generation/'album/a'
+        destination.write_bytes(b'preserve')
+        with self.assertRaisesRegex(catalog.CatalogError,'archive'):
+            self.job().run()
+        self.assertEqual(self.a.read_bytes(),b'first')
+        self.assertEqual(destination.read_bytes(),b'preserve')

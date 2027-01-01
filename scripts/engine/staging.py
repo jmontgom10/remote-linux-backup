@@ -11,6 +11,25 @@ from integrity.models import relative
 from integrity.verification import identity
 
 
+class Sink:
+    """Expose only bounded writes to the transport. Stop on a hold or oversized stream."""
+
+    def __init__(self, output, size, guard):
+        self.output,self.remaining,self.guard = output,size,guard
+
+    def write(self, block):
+        """Limit each write to the outstanding source size and recheck the guard."""
+        self.guard()
+        require(len(block)<=self.remaining,'Oversized transfer')
+        count = self.output.write(block)
+        self.remaining -= count
+        return count
+
+    def flush(self):
+        """Permit a transport to drain buffers. Store owns close and fsync."""
+        self.output.flush()
+
+
 def flush(directory):
     """Persist directory entries as well as file contents before advancing SQL."""
     fd = os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
@@ -114,7 +133,7 @@ class Store:
             flush(partial.parent)
         self.guard()
         with partial.open('xb') as output:
-            write(output)
+            write(Sink(output,size,self.guard))
             output.flush()
             os.fsync(output.fileno())
         stamp = identity(partial)
