@@ -1,5 +1,9 @@
 # Backup test suite
 
+`test_catalog.py` tests [catalog format 1](../../doc/v2/database.md) in
+temporary pair directories, including forced interruption of a child process,
+upgrade rollback, peer comparison and 30,000 synthetic file records.
+
 `test_storage_plan.py` covers schema 2, isolated multi-root initialization,
 legacy conversion and synthetic Linux mount, capacity and disk topology failures.
 It needs no physical test disks.

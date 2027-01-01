@@ -1,7 +1,8 @@
 # Version 2 · Implementation roadmap
 
-**Phase 2 implemented.** See [storage and configuration checks](phase-2.md)
-for supported jobs and review commands. Later phases describe planned behavior.
+**Phase 3 implemented.** The [SQLite catalog library](database.md) is isolated
+from live jobs. See [storage and configuration checks](phase-2.md) for supported
+jobs and review commands. Later phases describe planned behavior.
 Pulling this checkout does not migrate data or change timers.
 For a working installation use the [current guide](../users-guide.md).
 

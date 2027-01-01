@@ -1,8 +1,8 @@
 # Remote Linux Backup
 
-**Version 2 · Phase 2** supports multiple primary storage devices and
-[configuration validation](doc/v2/phase-2.md). Replication, persistent
-checksums and rolling integrity scans remain [planned](doc/v2/README.md).
+**Version 2 · Phase 3** adds a [standalone SQLite catalog](doc/v2/database.md)
+alongside [multiple storage devices](doc/v2/phase-2.md). Integration with live
+checksums, replication and rolling scrubs remains [planned](doc/v2/README.md).
 Run `python3 scripts/version.py` to identify a checkout. Existing installations
 can keep using the instructions below and [legacy template](backup.example.toml).
 
