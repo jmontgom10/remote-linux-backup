@@ -132,7 +132,7 @@ class Store:
         zero, never a whole generation. Only this operation's private partial
         may be discarded. A completed candidate is never truncated.
         """
-        partial = self.path(slot+'/part',True)
+        partial = self.path(slot+'/part')
         candidate = self.path(slot+'/candidate')
         require(not candidate.exists(),'Unexpected staged candidate')
         if partial.exists():

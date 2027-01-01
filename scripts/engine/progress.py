@@ -44,10 +44,22 @@ class Progress:
         self.done = set(completed)
         self.resumed = self.published = sum(sizes[n] for n in self.done)
         self.reused = 0
+        self.carried = 0
         self.partial = {}
         self.lock = Lock()
         self.clock = clock
         self.samples = deque([(clock(), 0, 0)])
+
+    def carry(self, name, stages):
+        """Exclude work known before dispatch from the rolling ETA rate.
+
+        Completed hashes and closed candidates reduce the remaining effort.
+        They cannot establish how fast this invocation is doing new work.
+        """
+        size = self.sizes[name]
+        self.carried += size * len(stages)
+        for stage in stages:
+            self.update(name, stage, size)
 
     def update(self, name, stage, count):
         """Accept absolute positions. Repeated transport reports cannot inflate ETA."""
@@ -77,14 +89,15 @@ class Progress:
         with self.lock:
             now = self.clock()
             fresh = self.published - self.resumed
-            work = fresh + sum(sum(parts.values()) for parts in self.partial.values()) / 3
+            partial = sum(sum(parts.values()) for parts in self.partial.values())
+            work = (fresh * 3 + partial - self.carried) / 3
             while len(self.samples) > 1 and self.samples[1][0] <= now - 120:
                 self.samples.popleft()
             then, base, prior = self.samples[0]
             elapsed = now - then
             if now - self.samples[-1][0] >= 1:
                 self.samples.append((now, fresh, work))
-            remaining = self.total - self.resumed - work
+            remaining = self.total - self.resumed - self.carried / 3 - work
             finished = len(self.done) == len(self.sizes)
             eta = None
             if finished:

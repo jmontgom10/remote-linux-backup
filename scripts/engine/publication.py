@@ -60,6 +60,9 @@ def admit(job, row):
         operations.advance(job.db, row['operation_id'], 'copying')
     else:
         require(row['phase'] == 'copying', 'Unexpected transfer phase')
+    # The shared staging parent may not exist on a fresh pair. Create it
+    # and the private slot on this single writer before any parallel opens.
+    store.path(row['staging_path'] + '/part', True)
     return candidate.exists()
 
 

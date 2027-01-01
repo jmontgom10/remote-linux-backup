@@ -95,7 +95,8 @@ transfer can still fail verification or publication.
 * Equal weights are an initial approximation. Metadata, archive checks,
   transport stalls, local moves and heat can change the estimate. Providers
   without intermediate hash reports get hash credit at batch completion.
-  With no measured work rate ETA is unknown. Only completed work earns zero
+  A recovered source digest or closed candidate reduces remaining work
+  without contributing to this run's rate. With no measured work rate ETA is unknown. Only completed work earns zero
   seconds remaining.
 
 ## Isolated regression checks

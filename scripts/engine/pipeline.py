@@ -103,6 +103,14 @@ class Pipeline:
         self.lookahead = set()
         self.batches = (names for names, _ in batches(job.spec['source'], missing, True))
         self.by_name = {r['target_path']: r for r in self.pending}
+        for row in self.pending:
+            if row['expected_digest'] is not None:
+                self.progress.carry(row['target_path'], ('hash',))
+        for row in partial:
+            candidate = job.store.path(row['staging_path'] + '/candidate')
+            self.progress.carry(row['target_path'], ('hash', 'transfer') if candidate.exists() else ('hash',))
+        for row in recovery:
+            self.progress.carry(row['target_path'], ('hash', 'transfer'))
         self.emit(True)
         for row in recovery:
             publish(job, row)
@@ -203,7 +211,7 @@ class Pipeline:
         if self.backlog.pressure in ('HIGH', 'FULL') or mode == 'DRAIN' or (
                 self.staged and self.pending and head['target_path'] in self.backlog.slots):
             self.draining = True
-        if not self.staged and not active['verify']:
+        if not self.staged and not active['verify'] and not active['transfer']:
             self.draining = False
         if self.staged and (not ready or not self.backlog.fits(self.progress.sizes[head['target_path']])):
             self.draining = True

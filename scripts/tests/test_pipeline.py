@@ -125,6 +125,16 @@ class PipelinePolicy(TestCase):
         with self.assertRaises(catalog.CatalogError):
             progress.commit('large',False)
 
+    def test_replayed_candidate_does_not_set_rate(self):
+        now = 0
+        progress = Progress({'candidate':300}, [], lambda:now)
+        progress.carry('candidate', ('hash','transfer'))
+        now = 10
+        self.assertIsNone(progress.snapshot()['eta_seconds'])
+        progress.update('candidate','verify',150)
+        self.assertEqual(progress.snapshot()['eta_seconds'],10)
+        self.assertEqual(progress.snapshot()['published_bytes'],0)
+
     def test_two_partial_files_and_zero_size(self):
         now = 0
         progress = Progress({'x':60,'y':90},[],lambda:now)
@@ -171,6 +181,53 @@ class PipelineJob(PublicationFixture):
         self.assertEqual(reports[-1]['published_bytes'],11)
         self.assertEqual(reports[-1]['reserved_files'],0)
         self.assertEqual(reports[-1]['percent'],100)
+
+    def test_first_staging_directories_owned_by_coordinator(self):
+        self.parallel()
+        created = []
+        mkdir = Path.mkdir
+
+        def track(path, *args, **kwargs):
+            if 'staging' in path.parts:
+                created.append(get_ident())
+            return mkdir(path, *args, **kwargs)
+
+        with patch.object(Path,'mkdir',track):
+            self.job().run()
+        self.assertEqual(created,[get_ident()]*3)
+
+    def test_single_slot_prevents_second_transfer_before_commit(self):
+        self.parallel()
+        self.config.data['pipeline']['staging_files'] = 1
+        events = []
+        self.job(events.append).run()
+        self.assertEqual([e for e in events if e in ('staged','after_sql')],
+                         ['staged','after_sql','staged','after_sql'])
+
+    def test_hash_batch_overlaps_transfer(self):
+        """Force singleton batches so a tiny pair exercises hash lookahead."""
+        self.source.data['b'] = b'second'
+        barrier = Barrier(2,timeout=5)
+        query = self.source.query
+
+        def singletons(root, sizes, hashing):
+            for name in sizes:
+                yield [name], b''
+
+        def wait_for_transfer(sizes, hashing=False):
+            if hashing and 'b' in sizes:
+                barrier.wait()
+            return query(sizes,hashing)
+
+        def transfer(name, stream):
+            if name == 'album/a':
+                barrier.wait()
+            self.source.transfer(name,stream)
+
+        with patch('engine.pipeline.batches', singletons), patch.object(
+                self.source, 'query', wait_for_transfer):
+            self.job(transfer=transfer).run()
+        self.assertEqual(self.source.downloads,['album/a','b'])
 
     def test_sequential_groups_writes_before_reads(self):
         self.parallel()
