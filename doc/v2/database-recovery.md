@@ -16,7 +16,7 @@ is needed. Preserve evidence and arrange controlled recovery under locks.
 | Last evidence | Required review |
 | --- | --- |
 | Pending intent | Check whether the filesystem change happened before its journal update |
-| Copying | Inspect staging, discard no evidence automatically and recheck source identity |
+| Copying | Recheck source identity. Only an incomplete private part can restart from byte zero. Preserve and verify a finished candidate |
 | Verified | Confirm the same bytes and destination identity before publishing |
 | Published | Check current and history against expected IDs before recording completion |
 | Complete operation, pending generation | Reconstruct the logical publication only after checking the whole inventory |
@@ -28,7 +28,8 @@ Copy, replication and repair progress through pending, copying, verified,
 published and complete. Moves, archive and expiry skip copying. Verification
 skips copying and publication. Errors keep the last proven phase. Operation
 replay must use identical intent. The worker must revalidate the plan and
-devices before any retry. No automated filesystem replay runs in Phase 3.
+devices before any retry. See [file-level restart](publication.md) for the
+explicit Stage 5D recovery invocation and boundaries.
 
 ## Catalog snapshots
 

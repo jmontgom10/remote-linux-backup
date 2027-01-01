@@ -87,7 +87,7 @@ catalog overhead, transient transport overhead and competing writers. They
 reserve no space. Replicated pairs show a blocked primary-only estimate
 until Phase 6.
 
-Stages 5C–F will handle actual staging, durable publication, restart recovery,
-pipeline pacing and integration. The preview is neither an execution token
-nor a point-in-time snapshot. A future writer must revalidate all evidence
+The [separate writer](publication.md) implements staging, durable publication
+and restart recovery. Pipeline pacing and integration are pending. The preview
+is neither an execution token nor a point-in-time snapshot. Writers revalidate evidence
 under locks. Run `./scripts/run-tests.sh -k Engine` for isolated planner tests.

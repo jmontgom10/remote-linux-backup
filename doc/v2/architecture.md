@@ -104,6 +104,11 @@ require reconciliation before deletion, expiry or repair.
 
 ## Write protocol and crash recovery
 
+The [Stages 5C and 5D library](publication.md) implements the primary-only
+portion of this protocol. Its five local journal phases plus actual file
+locations determine restart actions. The following diagram describes the
+eventual multi-device workflow.
+
 The state machine below applies to one source version. A primary-only pair
 skips the two replica states. A complete pair also requires a successful
 inventory reconciliation and no outstanding operations.

@@ -1,5 +1,10 @@
 # Backup test suite
 
+`test_publication.py` exercises [primary publication and recovery](../../doc/v2/publication.md)
+on real temporary files. It kills only disposable child workers at named
+boundaries, tests interrupted swaps and archive-first recovery, and checks
+that holds, collisions, stale evidence and insufficient space block writes.
+
 `test_engine.py` covers [planning](../../doc/v2/planning.md), including real
 read-only catalog snapshots, unstable sources, duplicate matches, swap cycles,
 directory grouping, hold visibility and shared-device capacity.

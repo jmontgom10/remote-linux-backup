@@ -62,7 +62,10 @@ PY
    stability, independent destination reads and complete inventories. Record
    failures in a separate durable transaction. A raised exception inside
    publication rolls back **all** its SQL, including any incident inserts.
-4. Apply the logical changes in `generations.publish` after reconciling files.
+4. For small standalone catalog examples, apply mappings in `generations.publish`.
+   The [serial writer](publication.md) commits each completed operation and
+   its file records in a short transaction, then uses `generations.publish`
+   to advance the head only after final reconciliation.
    A move retains its path ID and version. A replacement archives the old
    mapping and creates new IDs. Supply fresh local evidence after each
    placement. Do not infer deletions from a partial listing.
