@@ -76,6 +76,9 @@ def publish(db, generation):
                 'Unfinished operation or incident')
         # A newly published mapping must have a completed local comparison.
         verified(db)
+        require(not db.execute("""SELECT 1 FROM versions v WHERE generation_id=?
+                    AND NOT EXISTS (SELECT 1 FROM paths p WHERE p.version_id=v.version_id)""",
+                    (generation,)).fetchone(),'Unmapped accepted version')
         require(not db.execute("""SELECT 1 FROM operations o WHERE generation_id=?
                     AND new_version_id IS NOT NULL AND NOT EXISTS
                     (SELECT 1 FROM versions v WHERE v.version_id=o.new_version_id

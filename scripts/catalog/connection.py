@@ -1,6 +1,7 @@
 """Open only explicitly enrolled local catalogs. No imports from live settings."""
 from contextlib import contextmanager, closing
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 import os
 from pathlib import Path
 import sqlite3
@@ -85,6 +86,20 @@ def _connect(path, readonly=False):
     return db
 
 
+def _definitions(db):
+    """Include indexes and safety triggers that page integrity checks cannot validate."""
+    return {tuple(row) for row in db.execute(
+        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")}
+
+
+@lru_cache(maxsize=1)
+def _expected():
+    """Build the format signature with the same SQLite runtime as the reader."""
+    with closing(sqlite3.connect(':memory:')) as reference:
+        reference.executescript(DDL)
+        return _definitions(reference)
+
+
 def check(db, version=FORMAT):
     """Check the application, schema version, SQLite pages and relationships."""
     require(db.execute('PRAGMA application_id').fetchone()[0]==APP_ID and
@@ -96,6 +111,8 @@ def check(db, version=FORMAT):
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
     require(set('catalog generations versions paths observations operations scrub_state incidents'.split())
             <= tables, 'Incomplete catalog schema')
+    if version==FORMAT:
+        require(_definitions(db)==_expected(),'Catalog schema differs from expected format')
 
 
 def create(binding):

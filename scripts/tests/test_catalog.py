@@ -88,6 +88,19 @@ class CatalogTests(unittest.TestCase):
             with connect(self.hdd):
                 pass
 
+    def test_missing_safety_trigger_blocks_reopen(self):
+        """A structurally valid SQLite file may have lost an application invariant."""
+        self.db.execute('DROP TRIGGER freeze_version')
+        with self.assertRaisesRegex(CatalogError,'schema differs'):
+            with connect(self.hdd):
+                pass
+
+    def test_unmapped_accepted_version(self):
+        start(self.db)
+        with self.assertRaisesRegex(CatalogError,'Unmapped'):
+            with gen.publish(self.db,'g'):
+                rec.accept(self.db,'g','v',3,HASH,'SOURCE_SFTP',100)
+
     def test_corrupt_database(self):
         path = create(self.ssd)
         path.write_bytes(b'broken data'*300)

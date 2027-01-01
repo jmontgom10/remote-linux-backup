@@ -60,6 +60,7 @@ CREATE TABLE paths (
 CREATE UNIQUE INDEX one_current ON paths(path_key) WHERE location='current';
 CREATE UNIQUE INDEX one_archive ON paths(archive_generation,path_key) WHERE location='history';
 CREATE INDEX expiry ON paths(expires_at);
+CREATE INDEX placements ON paths(version_id);
 CREATE TRIGGER pending_version BEFORE INSERT ON versions
  WHEN NOT EXISTS (SELECT 1 FROM generations WHERE generation_id=NEW.generation_id AND state='pending')
  BEGIN SELECT RAISE(ABORT,'version requires pending generation'); END;

@@ -66,6 +66,11 @@ Only a full read earns credit. Incidents go from open to quarantined and
 then repaired, or to reviewed after an operator decision. A reviewed
 failure still requires good evidence before further publication.
 
-Indexes also cover history expiry, unfinished operations and unresolved
+Format 1 compares the stored SQL definitions of tables, indexes and
+triggers with a fresh in-memory schema on open. Even an otherwise readable
+database missing the immutability trigger fails this check. Publication
+also rejects a new accepted version with no corresponding path.
+
+Indexes also cover version placements, history expiry, unfinished operations and unresolved
 incidents. Completed operations and incident records remain available for
 diagnostics. No automatic pruning or expiry runs in Phase 3.
