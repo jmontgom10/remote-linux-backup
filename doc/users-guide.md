@@ -95,6 +95,10 @@ Do not use symlinks for backup destinations.
 
 ## Configure the checkout
 
+To preview changes on a schema 2 test pair without starting a backup,
+see [backup-plan](v2/planning.md). This command requires a separate schema 2
+review file if your active installation uses the single-storage format.
+
 This guide covers the legacy single-storage format. See the
 [Phase 2 guide](v2/phase-2.md) for multiple devices and safe configuration previews.
 Do not copy its example into this checkout's active configuration.

@@ -1,27 +1,15 @@
 # Phase 2 · Configure multiple storage devices
 
-From the Linux checkout, validate the [example](backup.example.toml) and
-preview how the existing installation maps to the [schema](configuration.md).
+Use a private copy of the [schema 2 template](backup.example.toml) outside
+the checkout. Replace the example identities, paths and UUIDs. Enable only
+the pairs intended for review. Keep the active service file unchanged.
 
     python3 scripts/config.py doc/v2/backup.example.toml
-    python3 scripts/config.py backup.toml --legacy --live
-
-The example should report `Schema 2 valid` and `Review only: No enabled pairs`.
-A review-only plan may pass validation but cannot start jobs. Invalid input
-or failed live checks return a nonzero exit code. Neither command contacts
-Windows, creates backup directories, clears a hold or changes systemd.
-
-## Prepare a private review file
-
-    python3 scripts/config.py backup.toml --legacy --draft "$HOME/backup-v2-review.toml"
     python3 scripts/config.py "$HOME/backup-v2-review.toml" --live
 
-Only the first command writes a file. It requires a new name other than
-`backup.toml` and creates it with mode 0600. Review generated pair names
-before use. Conversion expands relative destinations, preserves enabled
-flags and periodic source audits, disables local scrubbing and keeps
-monitor-only devices in their original role. A legacy pair occupying an
-entire storage root needs manual layout review.
+The disabled example reports a valid review-only configuration. The live
+check verifies the selected mounts. Neither command connects to Windows.
+Use [backup-plan](planning.md) for an actual source inventory.
 
 1. Give each writable filesystem its own named `[[storage]]` table. Check
    `findmnt -o TARGET,UUID,FSTYPE` on the server. Set the mount and a dedicated
@@ -51,7 +39,6 @@ incremental hashes, replication and rolling scrubs are later phases. Validating 
 redundant mapping leaves the second device unchanged.
 
 Do not replace an existing installation's configuration with a draft.
-Conversion does not adopt data, translate approvals or migrate checkpoints.
 Conflicting identities and unrecognized populated mirrors block initialization.
 For fresh setups, installation creates missing storage roots after preflight
 and grants systemd write access to the enrolled roots. Reinstall with jobs

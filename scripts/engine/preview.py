@@ -2,7 +2,6 @@
 import argparse
 from collections import Counter, defaultdict
 from pathlib import Path
-import os
 import sqlite3
 import subprocess
 import sys
@@ -105,10 +104,14 @@ def review(config, pair=None, details=False):
     require(preflight(config)==mounts,'Storage changed during review')
     reasons = []
     for device in config.storage:
+        if device['name'] not in totals:
+            continue
         try:
             capacity(device,totals[device['name']])
         except ValueError as error:
             reasons.append(str(error))
+        else:
+            print(f"Storage {device['name']} passed mount and payload capacity checks")
     if any(not result[3] for _,result in results) and any(
             a.kind=='DELETED' for _,result in results for a in result[0].actions):
         reasons.append('Removals require all enabled baselines')
@@ -120,6 +123,8 @@ def review(config, pair=None, details=False):
         hold = None
     if hold is not None:
         reasons.append('Safety hold active: '+hold)
+    else:
+        print('Safety hold absent')
     for spec,result in results:
         display(spec,result,details)
     for reason in reasons:

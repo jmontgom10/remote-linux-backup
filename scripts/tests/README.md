@@ -1,15 +1,19 @@
 # Backup test suite
 
+`test_engine.py` covers [planning](../../doc/v2/planning.md), including real
+read-only catalog snapshots, unstable sources, duplicate matches, swap cycles,
+directory grouping, hold visibility and shared-device capacity.
+
 `test_integrity_workers.py` and `test_integrity_pipeline.py` cover Phase 4
 protocols, stability, local rclone, thermal controller selection and catalog
-upgrades. See [integration checks](../../doc/v2/integrity.md) for Windows tests.
+publication. See [integration checks](../../doc/v2/integrity.md) for Windows tests.
 
-`test_catalog.py` tests [catalog format 1](../../doc/v2/database.md) in
+`test_catalog.py` tests [catalog format 3](../../doc/v2/database.md) in
 temporary pair directories, including forced interruption of a child process,
-upgrade rollback, peer comparison and 30,000 synthetic file records.
+snapshot validation, peer comparison and 30,000 synthetic file records.
 
 `test_storage_plan.py` covers schema 2, isolated multi-root initialization,
-legacy conversion and synthetic Linux mount, capacity and disk topology failures.
+and synthetic Linux mount, capacity and disk topology failures.
 It needs no physical test disks.
 
 From the checkout on Linux run:

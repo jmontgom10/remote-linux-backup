@@ -30,24 +30,16 @@ skips copying and publication. Errors keep the last proven phase. Operation
 replay must use identical intent. The worker must revalidate the plan and
 devices before any retry. No automated filesystem replay runs in Phase 3.
 
-## Snapshots and upgrades
+## Catalog snapshots
 
-Use `migrations.snapshot(db, new_absolute_path)` on an idle, locked catalog.
+Use `catalog.snapshot(db, new_absolute_path)` on an idle, locked catalog.
 It creates a new private file with SQLite's backup API and checks it. Keep
 a separate protected snapshot per device. Preserve originals if checks fail.
 A failed attempt may leave an unusable output. Always choose a new path.
 
-Format 2 uses application ID LBKP and PRAGMA user_version 2. Software and
-TOML revisions do not trigger migration. Future reviewed upgrade steps
-must run sequentially under the application lock. The migration helper
-takes a checked snapshot first, then applies SQL and version changes in one
-transaction, checking integrity and foreign keys after each step. Never use
-executescript or commit inside a step. The explicit library helper
-`migrations.upgrade_one(db, snapshot_path)` takes a locked idle format 1
-connection, snapshots it and rebuilds the versions constraint to allow
-SOURCE_WINDOWS. It rechecks references before commit and reenables foreign
-keys even after rollback. No command runs it automatically. This upgrade
-does not import v1 backup checkpoints.
+Format 3 uses application ID LBKP and PRAGMA user_version 3. This
+unreleased engine accepts only the current development format. Preserve
+unrecognized data for inspection and use a fresh test location.
 
 After a failure check the original and snapshot separately. A snapshot may
 predate published files. Reconcile the actual files before resuming writes.

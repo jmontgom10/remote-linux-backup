@@ -135,6 +135,20 @@ class EnginePlanning(TestCase):
     def test_file_directory_collision(self):
         self.assertTrue(self.run_plan(source_dirs={'b'}).blockers)
 
+    def test_unstable_move_never_counts_as_deletion(self):
+        self.source = {'renamed':None,'b':stamp('b')}
+        result = self.run_plan()
+        self.assertEqual(result.history,0)
+        self.assertEqual([a.kind for a in result.actions].count('UNRESOLVED'),2)
+
+    def test_duplicate_subtree_reserves_matching_suffixes(self):
+        self.old = {'a/x':self.old['a'],'b/y':replace(self.old['b'],digest=digest('a'))}
+        self.current = {n:r.local for n,r in self.old.items()}
+        self.source = {'c/y':stamp('fresh'),'d/x':stamp('fresh2')}
+        self.query.side_effect = lambda sizes:{n:Reference(self.source[n],digest('a'),'SOURCE_WINDOWS')
+                                               for n in sizes}
+        self.assertEqual([a.origin for a in self.run_plan().actions],['b/y','a/x'])
+
 
 class EngineInventory(TestCase):
     def setUp(self):
@@ -241,3 +255,22 @@ class EngineInventory(TestCase):
                             ('staging_files',0),('staging_mib',32),('reuse_local_content',1)]:
             with self.subTest(field=field),self.assertRaises(ValueError):
                 parse(dict(self.raw,pipeline={field:value}))
+
+    def test_combined_capacity_on_one_disk(self):
+        self.raw['pair'].append(dict(self.spec,name='notes',destination=str(self.root.parent/'notes')))
+        result = plan({'file':stamp('x')},{},{},self.config.data,None,None)
+        with patch.object(preview,'preflight',return_value={}),patch.object(preview,'HOLD',self.base/'absent'), \
+             patch.object(preview,'inspect',return_value=(result,1,0,False)), \
+             patch.object(preview,'capacity',side_effect=ValueError('full')) as space,redirect_stdout(StringIO()):
+            self.assertEqual(preview.review(parse(self.raw)),2)
+            self.assertEqual(space.call_args.args[1],6)
+
+    def test_metadata_refresh_preserves_original_version(self):
+        self.enroll()
+        with catalog.connect(self.binding) as db:
+            catalog.generations.begin(db,'g2','sync',bytes(32),bytes(32),False)
+            with catalog.generations.publish(db,'g2'):
+                catalog.records.remember(db,'g2','p',stamp(2))
+                catalog.records.observe(db,'p','sync',digest('abc'),identity(self.root/'current'/'a'))
+            self.assertEqual(db.execute('SELECT count(*) FROM versions').fetchone()[0],1)
+        self.assertEqual(preview.snapshot(self.spec,self.config)[2]['a'].source,stamp(2))

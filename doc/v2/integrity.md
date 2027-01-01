@@ -121,10 +121,10 @@ the default of one. Additional readers can compete with active transfers.
   A stable mismatch raises Mismatch and blocks publication.
 * Call `revalidate` just before publication. Use `Evidence.accept` in the
   catalog transaction, then record the final placement and freshly measured
-  local identity. Format 2 distinguishes SOURCE_WINDOWS from SOURCE_POWERSHELL
+  local identity. Format 3 distinguishes SOURCE_WINDOWS from SOURCE_POWERSHELL
   and SOURCE_SFTP. The caller owns guard enforcement, incident journaling,
   archival, replication, and any filesystem changes.
 
 Run `./scripts/run-tests.sh` for isolated tests, including malformed batches,
-deadlines, changed files, a real local rclone read and format 1 migration.
+deadlines, changed files, a real local rclone read and catalog publication.
 No test in that suite requires a live Windows account.

@@ -1,4 +1,4 @@
-# Catalog schema · Format 2
+# Catalog schema · Format 3
 
 [API and workflow](database.md) · [Exact SQL and indexes](../../scripts/catalog/schema.py)
 
@@ -25,7 +25,7 @@ erDiagram
 | catalog | singleton PK fixed at 1, unique catalog_id, pair_id, pair_name, role, source_host, source_user, source_root, storage_name, storage_uuid, pair_root, committed_generation FK, created_at |
 | generations | generation_id PK, parent_id self FK, kind, state, config_digest, inventory_digest, manifest_digest, replica_required, primary_ack, redundant_ack, started_at, committed_at |
 | versions | version_id PK, generation_id FK, size_bytes, sha256, source_created_ns, source_modified_ns, source_changed_ns, provenance, accepted_at |
-| paths | path_id PK, version_id FK, relative_path, path_key, location, generation_id FK, archive_generation FK, archived_at, expires_at |
+| paths | path_id PK, version_id FK, relative_path, path_key, location, generation_id FK, archive_generation FK, archived_at, expires_at, source_created_ns, source_modified_ns, source_changed_ns, source_identity |
 | observations | observation_id PK, (path_id, version_id) FK, observed_sha256, device_id, inode, size_bytes, mtime_ns, ctime_ns, checked_at, check_type, outcome, error, mapping_generation FK |
 | operations | operation_id PK, generation_id FK, kind, old_version_id FK, new_version_id candidate, source_path, target_path, staging_path, phase, source_identity JSON text, expected_digest, attempt_count, last_error, created_at, updated_at |
 | scrub_state | scope PK per current/history, sweep_id, cursor, started_at, last_run_at, last_completed_at, files_checked, bytes_checked, bytes_deferred, last_error |
@@ -53,8 +53,11 @@ unique. History keys are unique within an archive generation. A collision
 requires review. The digest and size index narrows move candidates, with no
 uniqueness requirement. Accepted versions reject edits and deletion.
 SOURCE_WINDOWS (direct executable), SOURCE_POWERSHELL and SOURCE_SFTP
-denote independent source evidence. Only format 2 accepts SOURCE_WINDOWS.
-MIGRATION_OBSERVED is restricted to historical content at publication.
+denote independent source evidence. The latest
+source snapshot lives on the path. Its source_identity joins the Windows
+volume serial and file ID. Call records.remember after a move, placement or
+metadata refresh. Refreshing a path preserves the original accepted version
+and requires a current local observation. Missing stamps force comparison.
 
 ## Physical evidence
 
@@ -67,7 +70,7 @@ Only a full read earns credit. Incidents go from open to quarantined and
 then repaired, or to reviewed after an operator decision. A reviewed
 failure still requires good evidence before further publication.
 
-Both formats compare the stored SQL definitions of tables, indexes and
+Format 3 compares the stored SQL definitions of tables, indexes and
 triggers with a fresh in-memory schema on open. Even an otherwise readable
 database missing the immutability trigger fails this check. Publication
 also rejects a new accepted version with no corresponding path.

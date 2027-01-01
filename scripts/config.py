@@ -11,8 +11,7 @@ from storage_checks import preflight
 
 def render(plan):
     """Serialize the validated scalar fields and arrays in deterministic TOML."""
-    lines = [
-             'schema_version = 2']
+    lines = ['schema_version = 2']
     def value(v):
         # JSON string quoting is TOML-compatible for these validated paths.
         # Inline tables preserve optional monitor.extra entries.

@@ -1,6 +1,7 @@
 # Remote Linux Backup
 
-**Version 2 · Phase 4** adds [standalone source verification](doc/v2/integrity.md)
+**Version 2 · Stages 5A and 5B** add [read-only backup-plan](doc/v2/planning.md)
+and use [standalone source verification](doc/v2/integrity.md)
 alongside [SQLite catalogs](doc/v2/database.md) and [multiple devices](doc/v2/phase-2.md).
 Integration with live jobs, replication and rolling scrubs remain [planned](doc/v2/README.md).
 Run `python3 scripts/version.py` to identify a checkout. Existing installations

@@ -11,17 +11,28 @@ def pair_moves(old, sources, hashes, missing, added):
     """
     remaining = set(missing)
     moves = {}
-    for by_identity in (True,False):
+    # With duplicate bytes and changed IDs, preserve names within moved
+    # subtrees where possible before falling back to lexical matching.
+    for priority in ('identity','parent-and-name','basename','digest'):
+        def hint(name,identity):
+            if priority=='identity':
+                return identity
+            if priority=='parent-and-name':
+                return tuple(name.split('/')[-2:])
+            if priority=='basename':
+                return name.split('/')[-1]
+            return None
+
         groups = defaultdict(list)
         for name in sorted(remaining,reverse=True):
             row = old[name]
             identity = row.source.identity if row.source else None
-            if by_identity and not identity:
+            if priority=='identity' and not identity:
                 continue
-            groups[row.local[2],row.digest,identity if by_identity else None].append(name)
+            groups[row.local[2],row.digest,hint(name,identity)].append(name)
         for name in sorted(added-moves.keys()):
             stamp = sources[name]
-            key = stamp.size,hashes.get(name),stamp.identity if by_identity else None
+            key = stamp.size,hashes.get(name),hint(name,stamp.identity)
             if groups.get(key):
                 moves[name] = groups[key].pop()
                 remaining.remove(moves[name])

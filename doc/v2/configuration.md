@@ -11,7 +11,7 @@ uses fictitious UUIDs, placeholder credentials and disabled pairs.
 
 1. Parse TOML once. A top-level integer `schema_version = 2` must precede
    the first table. Unversioned installations retain legacy behavior.
-   Use `--legacy` to preview conversion with the standalone validator.
+   The standalone validator and planner require schema 2.
    Reject unsupported versions, duplicate tables or keys, unknown fields,
    wrong types and empty required strings. Integers exclude booleans.
 2. Require `[remote]`, at least one `[[storage]]` and at least one
@@ -65,8 +65,7 @@ server local time. Reject control characters and unit substitutions and
 validate with the target server's calendar parser. Schedules apply to all
 enabled pairs. Sync, local scrubbing and source reconciliation have different
 purposes and clocks. Disabling scrub cannot disable verification of new
-content. Legacy `periodic` and `every_sync` settings require explicit mapping
-during migration. Do not silently reinterpret a full audit as a local scrub.
+content. Keep source reconciliation independent of a local scrub.
 
 ## Storage and pair arrays
 
@@ -103,6 +102,19 @@ never its `current/` subdirectory. Create missing container directories only
 after [live storage validation](operations.md#storage-and-hardware). Missing
 or unrecognized mounts are errors. A second partition on the same drive
 does not qualify as redundancy.
+
+## Pipeline
+
+See the [planner guide](planning.md). Stages 5A and 5B validate these
+settings. Worker and staging limits apply when pipeline execution arrives.
+
+| Field | Type | Default and limits |
+| --- | --- | --- |
+| `pipeline.transfer_workers` | integer | 1, range 1–4 |
+| `pipeline.verification_workers` | integer | 1, range 1–2 |
+| `pipeline.staging_files` | integer | 4, range 1–32 |
+| `pipeline.staging_mib` | integer | 512, range 64–8192 |
+| `pipeline.reuse_local_content` | boolean | true, allow verified local copies for duplicates |
 
 ## Protection and display policies
 

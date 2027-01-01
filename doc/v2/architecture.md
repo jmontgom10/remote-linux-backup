@@ -146,8 +146,7 @@ Mismatch -> CORRUPT (preserve evidence and block propagation)
 Revalidate completed work after interruption. A partial file may restart
 from byte zero. Already verified versions remain eligible for reuse only
 while their identity and provenance still match. Calculate ETA from new
-work in this invocation. Report reused bytes separately. The permanent
-catalog supersedes the temporary v1 checkpoint only after successful migration.
+work in this invocation. Report reused bytes separately. The [read-only planner](planning.md) accepts current catalogs only.
 
 ## Incremental and exceptional paths
 

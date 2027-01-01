@@ -23,7 +23,8 @@ def accept(db, generation, version, size, digest, provenance, accepted_at,
 
 def place(db, generation, path_id, version, path):
     """Publish a new current mapping. Archive any displaced path first."""
-    db.execute("INSERT INTO paths(path_id,version_id,relative_path,path_key,location,generation_id,archive_generation,archived_at,expires_at) VALUES(?,?,?,?,'current',?,NULL,NULL,NULL)",
+    db.execute("""INSERT INTO paths(path_id,version_id,relative_path,path_key,location,generation_id)
+                  VALUES(?,?,?,?,'current',?)""",
                (path_id,version,path,relative(path),generation))
 
 

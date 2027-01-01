@@ -1,6 +1,6 @@
 # Version 2 · Implementation roadmap
 
-**Phase 4 implemented.** [Source verification](integrity.md) and the
+**Stages 5A and 5B implemented.** See [read-only planning](planning.md). [Source verification](integrity.md) and the
 [SQLite catalog library](database.md) are isolated
 from live jobs. See [storage and configuration checks](phase-2.md) for supported
 jobs and review commands. Later phases describe planned behavior.
@@ -10,7 +10,7 @@ For a working installation use the [current guide](../users-guide.md).
 | Question | Design reference |
 | --- | --- |
 | What constitutes a protected version? | [Architecture and state transitions](architecture.md) |
-| What happens on failure, deletion, restore or migration? | [Operational policies](operations.md) |
+| What happens on failure, deletion, restore or cleanup? | [Operational policies](operations.md) |
 | Which fields are valid and how are paths resolved? | [Configuration contract](configuration.md) |
 | What does the two-drive setup look like? | [Illustrative TOML](backup.example.toml) |
 
@@ -47,7 +47,7 @@ Windows. Neither command reads backup settings. For example,
   optional report is a minor change. **Patch** changes fix compatible
   behavior. Update VERSION when opening the next line or cutting a release.
   Remove `-dev` and tag the release commit `vMAJOR.MINOR.PATCH` only after
-  its acceptance and migration criteria pass.
+  its acceptance and release criteria pass.
 * **Revision** counts commits reachable from HEAD, including the commit
   itself and earlier release lines. A normal commit advances by one, even
   for documentation. A merge can advance by more. No editable counter or
@@ -67,15 +67,16 @@ Windows. Neither command reads backup settings. For example,
 | --- | --- | --- |
 | 1 | This contract and revision reporting | Example parses, references resolve, checkout versions agree, existing suite passes |
 | 2 | Storage resolver and v2 parser | Reject aliases, overlap, wrong UUID, missing mount and shared backing disks before writes |
-| 3 | SQLite catalogs and migrations | Round-trip versions, detect stale copies, recover after interrupted transactions |
+| 3 | SQLite catalogs and snapshots | Round-trip versions, detect stale copies, recover after interrupted transactions |
 | 4 | Source-derived SHA-256 | Detect same-size corruption and source changes without a second SFTP download in PowerShell mode |
-| 5 | Incremental operations and restart | Reuse validated work, handle renames and kill the worker at each publish boundary |
+| 5A–B | Read-only inventory and planning | Verify local reuse and estimate changes without mutation |
+| 5C–F | Publication, recovery, pipeline and integration | Reuse validated work, handle renames and kill the worker at each publish boundary |
 | 6 | Redundant replication | Verify both independent reads against the accepted source digest |
 | 7 | History and deletion | Exercise deletion budgets, approvals, divergent histories and expiry |
 | 8 | Rolling scrubs | Resume after time limits and expose coverage debt with Windows offline |
 | 9 | Recovery | Restore from either healthy disk and block ambiguous repairs |
 | 10 | Operator interface | Check 80×24 layout, per-copy status, backlog and coverage warnings |
-| 11 | Legacy migration | Dry-run, interruption, rollback and preservation of history and receipts |
+| 11 | Release preparation and cleanup | Remove obsolete paths and tests, review release numbering and documentation |
 | 12 | Acceptance | Fault injection on isolated pairs, restore drill, then separately authorized production rollout |
 
 Follow [AGENTS.md](../../AGENTS.md) for each phase. Use test pairs until a

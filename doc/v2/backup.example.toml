@@ -26,6 +26,14 @@ source_change_delay_seconds = 30
 # Optional read-only source reconciliation. Omission means manual only.
 # full_check_calendar = 'Sun *-*-* 02:00:00'
 
+[pipeline]
+# Only reuse_local_content affects planning. Worker limits apply in Stage 5E.
+transfer_workers = 1
+verification_workers = 1
+staging_files = 4
+staging_mib = 512
+reuse_local_content = true
+
 [scrub]
 enabled = true
 on_calendar = '*-*-* 02:00:00'

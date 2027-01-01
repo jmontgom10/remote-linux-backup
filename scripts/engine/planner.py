@@ -106,6 +106,12 @@ def plan(source, local, old, policy, query, confirm, source_dirs=frozenset(), lo
             actions[name] = Action('MODIFIED' if name in good else 'NEW',name,size,replaced=prior)
 
     deleted = missing-set(moves.values())
+    if deleted and any(action.kind=='UNSTABLE' for action in actions.values()):
+        # The new name of a moved file might be among the failed reads.
+        # Until the inventory stabilizes, leave every unmatched origin alone.
+        for name in deleted:
+            actions[name] = Action('UNRESOLVED',name,local[name][2])
+        deleted = set()
     for name in deleted:
         size = local[name][2]
         actions[name] = Action('DELETED',name,size,replaced=size)

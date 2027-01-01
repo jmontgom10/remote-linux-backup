@@ -2,12 +2,12 @@
 
 [Design index](README.md) · [Architecture](architecture.md) · [Configuration](configuration.md)
 
-These rules specify the target behavior. Commands, migration tools and timer
+These rules specify the target behavior. Some commands and timer
 changes described here require later implementation.
 
 ## When may a job run?
 
-* Installation and migration leave timers disabled. Listing, preview, status
+* Installation leaves timers disabled. Listing, preview, status
   and diagnostics never arm jobs or clear holds. A safety hold survives
   restarts, upgrades, hostname changes and mount changes. Only an explicit
   operator recovery action after resolving the cause may clear it. No
@@ -144,27 +144,9 @@ in tenths, with separate per-file and whole-phase indicators. A checkmark
 requires committed records. Display stale SMART data and stale progress
 separately. A heartbeat is not evidence of a completed file.
 
-## Migration and rollback
+## Development policy
 
-1. Stop jobs and timers under operator control. Record the existing hold,
-   deployed revision, configuration, unit definitions, mount identities,
-   paths, inventories, history, `.verified`, `.initializing` and
-   `.verify-progress` when present. Preserve recoverable snapshots.
-2. Produce a read-only conversion report. Expand legacy relative destinations
-   only against their original root, assign stable names and map each
-   additional monitored mount explicitly. Do not infer redundancy from a
-   monitored drive. Require confirmation of proposed roots and capacity.
-3. Build new catalogs alongside the unchanged legacy data. Validate current
-   bytes against Windows digests and reuse matching content in place.
-   Legacy checkpoint lines describe metadata, so they provide no content
-   credit. Hash historical versions locally and label the provenance
-   **observed at migration** when no source digest exists.
-4. Seed the redundant disk locally and check it against the recorded
-   digests. Preserve pre-existing destination content and stop on collisions.
-   Perform a restore drill from each required device. Verify both catalogs,
-   retained paths, counts and checksums. A failure leaves rollout pending.
-5. Switch configurations and service definitions only after explicit
-   acceptance. Keep the hold and disabled timers. Before the first v2 write,
-   rollback can restore the old checkout, configuration and units. After
-   v2 mutations, reconcile or restore a consistent snapshot before allowing
-   v1 writes. Never discard newer versions to force a downgrade.
+Use the current TOML and SQLite formats for new planner fixtures. Leave
+unrecognized populated directories untouched. Release preparation includes
+removing obsolete code and reviewing version numbering. No development
+format conversion or production rollout is part of the planner.
