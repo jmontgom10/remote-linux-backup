@@ -5,6 +5,7 @@ import shutil
 from catalog import operations, records, transaction, uid, now
 from catalog.connection import require
 from integrity import Stamp
+from integrity.verification import identity
 from .staging import flush
 
 

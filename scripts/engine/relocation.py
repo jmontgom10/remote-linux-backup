@@ -3,6 +3,7 @@ import json
 
 from catalog import operations, records, transaction
 from catalog.connection import require
+from integrity.verification import identity
 from .publication import remember
 from .staging import flush
 
