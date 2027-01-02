@@ -26,6 +26,9 @@ class Reader:
             self.child = child
             try:
                 yield self
+                # Windows OpenSSH may keep stdin open after an SSH half-close.
+                child.stdin.write(b'QUIT\n')
+                require(self.line() == 'BYE', 'Missing benchmark reader acknowledgement')
                 child.stdin.close()
                 require(child.wait(timeout=5) == 0, 'Benchmark reader failed')
             finally:

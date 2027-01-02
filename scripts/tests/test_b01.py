@@ -61,3 +61,16 @@ class B01(TestCase):
             reader.transfer('a',output)
         with self.assertRaises(CatalogError):
             reader.request('D','outside')
+
+    def test_reader_explicit_close(self):
+        """Do not depend on SSH forwarding EOF to a Windows console."""
+        from types import SimpleNamespace
+        worker = SimpleNamespace(exe='BackupHash.exe',ssh=[])
+        reader = Reader(worker,{},lambda:None)
+        with patch('benchtools.reader.subprocess.Popen') as launch:
+            child = launch.return_value.__enter__.return_value
+            child.wait.return_value = 0
+            with reader.connected():
+                reader.buffer.extend(b'BYE\n')
+            child.stdin.write.assert_called_once_with(b'QUIT\n')
+            child.stdin.close.assert_called_once()

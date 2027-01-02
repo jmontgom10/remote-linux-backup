@@ -160,7 +160,15 @@ def run(deadline, digest):
         fs = subprocess.check_output(['findmnt','-nro','FSTYPE','--mountpoint',str(MOUNT)],
                                      text=True,timeout=5).strip()
         host = environment(disk,fs)
-        require('TOSHIBA' in host['storage_model'].upper(), 'Unexpected benchmark disk')
+        # The USB enclosure can expose only EXTERNAL_USB through sysfs.
+        # Resolve the udev-backed model for the same preflight disk number.
+        devices = json.loads(subprocess.check_output(
+            ['lsblk','-J','-d','-o','NAME,MAJ:MIN,MODEL'],timeout=5))['blockdevices']
+        models = [d['model'] for d in devices if d['name']==disk.name and
+                  'dev:'+d['maj:min'] in mounts[device['name']][1]]
+        require(len(models)==1 and (models[0] or '').upper().startswith('TOSHIBA '),
+                'Unexpected benchmark disk')
+        host['storage_model'] = models[0]
         require(not RESULTS.is_symlink() and RESULTS.resolve()==RESULTS, 'Redirected results')
         source = Source(config.data,spec)
         sensors(False)

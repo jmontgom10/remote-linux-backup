@@ -18,6 +18,10 @@ public static partial class BackupHash {
         byte[] buffer = new byte[262144];
         string request;
         while ((request = Console.ReadLine()) != null) {
+            if (request == "QUIT") {
+                Reply(output, "BYE");
+                return;
+            }
             if (!Regex.IsMatch(request, @"\A[MD] (small|medium|large|oversized)/[0-9]{4}\.bin\z"))
                 throw new InvalidDataException();
             string path = @"D:\test-backup-data\benchmark\" + request.Substring(2).Replace('/', '\\');
