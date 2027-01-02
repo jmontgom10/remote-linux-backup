@@ -41,7 +41,7 @@ def devices():
 # These kernel messages are system-wide. A reset on another USB device can
 # therefore stop an otherwise healthy transfer. Review the kernel log before
 # deciding whether a retry is safe.
-fault = re.compile(r'under.?voltage|over.?current|usb .*disconnect|reset .*usb|I/O error|EXT4-fs (error|warning)|buffer i/o|offline device|error -[0-9]+|aborted journal',re.I)
+from hardware import fault
 
 # --- 4. Subscribe before starting the worker ---
 # Follow new kernel messages only. Register both output pipes with one selector

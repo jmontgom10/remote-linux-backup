@@ -97,7 +97,7 @@ class Job:
         self.budget.check()
         self.inspect_storage()
 
-    def inspect_storage(self):
+    def check_hold(self):
         """Fail closed even on a dangling hold link. Never modify a safety hold."""
         try:
             HOLD.lstat()
@@ -105,6 +105,10 @@ class Job:
             pass
         else:
             require(False,'Safety hold active')
+
+    def inspect_storage(self):
+        """Keep mount checks mandatory even for isolated development work."""
+        self.check_hold()
         require(self.root.resolve()==self.root and mount_identity(self.root)==self.mounted,
                 'Storage changed during publication')
 

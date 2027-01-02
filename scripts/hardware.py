@@ -1,6 +1,10 @@
 """Read-only Pi safety checks independent of the installed backup configuration."""
 from pathlib import Path
 import subprocess
+import re
+
+# Both service and supervised benchmark guards consume this same fault list.
+fault = re.compile(r'under.?voltage|over.?current|usb .*disconnect|reset .*usb|I/O error|EXT4-fs (error|warning)|buffer i/o|offline device|error -[0-9]+|aborted journal',re.I)
 
 
 def check(ok, reason):

@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32.SafeHandles;
 
-public static class BackupHash {
+public static partial class BackupHash {
     [StructLayout(LayoutKind.Sequential)]
     struct Basic {
         public long Created, Accessed, Written, Changed;

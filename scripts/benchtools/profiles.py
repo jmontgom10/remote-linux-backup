@@ -56,7 +56,7 @@ def plan(name, winners=()):
 
 def preflight(proposal):
     """Local readiness checks only. Never touch the source or grant authorization."""
-    reasons = ['Hardware execution disabled in Stage 5E.3.1']
+    reasons = ['Preview only. B01 needs separate authorization, deadline and manifest.']
     try:
         HOLD.lstat()
     except FileNotFoundError:

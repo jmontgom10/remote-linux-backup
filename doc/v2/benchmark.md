@@ -1,9 +1,25 @@
 # Stage 5E.3.1 · Benchmark tools
 
-This stage supports workload description, read-only planning, measurement and
-reporting. It does not authorize a hardware run. The CLI has no code path that
-starts a backup, signals a process, changes a hold, enrolls a pair or arms a
-timer. Both `--run` and `--stop` explicitly refuse live control in this stage.
+The preview tools do not authorize a hardware run. Stage 5E.3.2 adds a
+single foreground experiment with explicit `--run B01`, `--authorize-isolated-b01`,
+`--manifest-sha256` and `--stop-epoch` (UTC seconds, at most two hours ahead).
+Use a supervisor with an independent process-group timeout before any outage.
+Ctrl-C interrupts the foreground job. There is no background stop service.
+Neither timers nor the production hold are changed. Production always rejects
+a hold. B01 alone requires the unchanged historical 75.21 °C trip, the exact
+test paths, an unused benchmark directory, the Toshiba UUID and at least
+100 GiB reserve. A changed hold or new fault terminates the trial.
+
+The launcher derives an in-memory primary-only plan from the private
+`~/photos-plan.toml` connection and disk identity. The source must first pass
+Windows validation. Supply the SHA-256 of the sibling manifest. The launcher
+checks the complete inventory and compares the final catalog against it.
+Compile BenchmarkReader.cs alongside BackupHash.cs using the .NET Framework
+C# compiler, System.Web.Extensions.dll and /main:BenchmarkReader to produce
+BenchmarkReader.exe beside the original Windows helper. This separate
+read-only SSH stream handles fixture metadata and bytes. Every metadata check
+reopens its file. Hash requests use the independent BackupHash.exe worker.
+Keep this transport constant when comparing future results.
 
 ## Safe previews
 
@@ -86,7 +102,7 @@ a system sampler, profile and prior winners. It checks declared worker and
 queue settings against the job. An independent source hash or size disagreement
 stops processing before admission. Only fresh full-copy runs are comparable.
 A caller must supply an isolated job, trusted results root and host metadata.
-No command connects this observer to a hardware job yet.
+Only the dedicated B01 launcher connects this observer to a hardware job.
 
 The guard supplies three-second readings. LinuxSamples uses procfs and sysfs
 for CPU utilization, frequency, I/O wait, load, memory, swap, aggregate
@@ -144,7 +160,5 @@ Thermal grading cannot establish safety by itself.
 ## Verification and next gate
 
 Run `./scripts/run-tests.sh -k Benchmark` or the full `./scripts/run-tests.sh`.
-The suite creates only tiny temporary fixtures. Stage 5E.3.2 still requires
-review of hardware authorization, guard integration, real transport, dedicated
-configuration and catalog, and idle conditions. Leave the production hold in
-place. No benchmark result has been inferred from the fixtures.
+The suite creates only tiny temporary fixtures. Leave the production hold in
+place. Each hardware trial requires separate review and a fresh target.

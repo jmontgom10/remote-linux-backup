@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -B
-"""Read-only development CLI. Deliberately has no job launcher."""
+"""Preview profiles or supervise a separately authorized, time-bounded B01."""
 import argparse
 from benchtools import profiles as p
 import json
@@ -17,9 +17,17 @@ def main(argv=None):
     modes.add_argument('--run', choices=p.CHANGES)
     modes.add_argument('--stop', action='store_true')
     parser.add_argument('--base', help='Comma-separated prior winning profiles')
+    parser.add_argument('--authorize-isolated-b01', action='store_true')
+    parser.add_argument('--stop-epoch', type=int)
+    parser.add_argument('--manifest-sha256')
     args = parser.parse_args(argv)
-    if args.run or args.stop:
-        parser.error('Stage 5E.3.1 has no live benchmark runner. No jobs changed.')
+    if args.run or args.stop or args.authorize_isolated_b01 or args.stop_epoch or args.manifest_sha256:
+        if (args.run != 'B01' or args.base or not args.authorize_isolated_b01 or
+                not args.stop_epoch or not args.manifest_sha256):
+            parser.error('Only foreground B01 with explicit authorization, deadline and digest. Stop with Ctrl-C.')
+        from benchtools.b01 import run
+        run(args.stop_epoch, args.manifest_sha256)
+        return 0
     if args.base and not (args.dry_run or args.preflight):
         parser.error('--base applies only to a preview or preflight')
     if args.list:
@@ -34,7 +42,7 @@ def main(argv=None):
         runs = sorted(d for d in root.glob('20*-B*') if d.is_dir() and not d.is_symlink()
                       and (d/'report.md').is_file() and not (d/'report.md').is_symlink())
         if args.status:
-            print('Execution disabled. Last report', runs[-1].name if runs else 'none')
+            print('Unattended execution disabled. Last report', runs[-1].name if runs else 'none')
             return 0
         if args.report != 'latest':
             runs = [d for d in runs if d.name == args.report]
