@@ -1,0 +1,56 @@
+#!/usr/bin/python3 -B
+"""Read-only development CLI. Deliberately has no job launcher."""
+import argparse
+from benchtools import profiles as p
+import json
+
+
+def main(argv=None):
+    """Preview future runs or read an existing report without service access."""
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    modes = parser.add_mutually_exclusive_group(required=True)
+    modes.add_argument('--list', action='store_true')
+    modes.add_argument('--dry-run', choices=p.CHANGES)
+    modes.add_argument('--preflight', nargs='?', const='B01', choices=p.CHANGES)
+    modes.add_argument('--status', action='store_true')
+    modes.add_argument('--report', nargs='?', const='latest', metavar='RUN')
+    modes.add_argument('--run', choices=p.CHANGES)
+    modes.add_argument('--stop', action='store_true')
+    parser.add_argument('--base', help='Comma-separated prior winning profiles')
+    args = parser.parse_args(argv)
+    if args.run or args.stop:
+        parser.error('Stage 5E.3.1 has no live benchmark runner. No jobs changed.')
+    if args.base and not (args.dry_run or args.preflight):
+        parser.error('--base applies only to a preview or preflight')
+    if args.list:
+        for name, changes in p.CHANGES.items():
+            base = 'defaults' if int(name[1:]) <= 5 else 'prior winner'
+            print(name, base, json.dumps(changes))
+        return 0
+    if args.status or args.report:
+        root = p.RESULTS
+        if root.is_symlink():
+            parser.error('Redirected results directory')
+        runs = sorted(d for d in root.glob('20*-B*') if d.is_dir() and not d.is_symlink()
+                      and (d/'report.md').is_file() and not (d/'report.md').is_symlink())
+        if args.status:
+            print('Execution disabled. Last report', runs[-1].name if runs else 'none')
+            return 0
+        if args.report != 'latest':
+            runs = [d for d in runs if d.name == args.report]
+        if not runs:
+            parser.error('No matching benchmark report')
+        print((runs[-1]/'report.md').read_text(encoding='utf-8'))
+        return 0
+    try:
+        proposal = p.plan(args.dry_run or args.preflight, args.base.split(',') if args.base else ())
+        if args.preflight:
+            proposal['blockers'] = p.preflight(proposal)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    print(json.dumps(proposal, indent=2))
+    return 2 if args.preflight else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

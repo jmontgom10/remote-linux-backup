@@ -38,6 +38,7 @@ def complete(job, row, data, local, archived=None):
     with transaction(job.db):
         remember(job.db,row,data,local,archived)
         job.event('during_sql')
+    job.mark('committed', row['target_path'])
     job.event('after_sql')
 
 
@@ -94,15 +95,20 @@ def receive(job, row):
         else:
             job.transfer(name, stream)
 
+    job.mark('transfer_start', name)
     job.store.receive(row['staging_path'], size, write, counter(job, name, 'transfer'))
+    job.mark('transfer_end', name)
 
 
 def verify(job, row):
     """Return the identity of the independently checked, closed candidate."""
     path = job.store.path(row['staging_path'] + '/candidate')
     size = json.loads(row['source_identity'])['stamp']['size']
-    return job.store.check(path, row['expected_digest'], size,
-                           report=counter(job, row['target_path'], 'verify'))
+    job.mark('verify_start', row['target_path'])
+    stamp = job.store.check(path, row['expected_digest'], size,
+                            report=counter(job, row['target_path'], 'verify'))
+    job.mark('verify_end', row['target_path'])
+    return stamp
 
 
 def publish(job, row, proven=None):
@@ -165,6 +171,7 @@ def publish(job, row, proven=None):
                     store.shift(candidate,current,new_stamp)
             else:
                 store.shift(candidate,current,new_stamp)
+            job.mark('published', name)
             job.event('after_publish')
             require(identity(current)[:4]==new_stamp[:4],'Unexpected published identity')
             local = identity(current)

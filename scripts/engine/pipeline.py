@@ -132,13 +132,24 @@ class Pipeline:
         """Provide periodic structured telemetry without touching installed status."""
         if not self.job.report or (not force and monotonic() < self.next_report):
             return
-        self.next_report = monotonic() + 30
+        self.next_report = monotonic() + (3 if self.job.observer else 30)
         state = self.budget.thermal
         rate, duty = self.budget.limits(self.count['transfer'] and self.count['verify'])
         self.job.report(dict(self.progress.snapshot(), mode=state.mode, temperature=state.temperature,
                              transfer_mib_s=rate, duty=duty, workers=self.count.copy(),
                              reserved_files=len(self.backlog.slots), reserved_bytes=self.backlog.size,
-                             pressure=self.backlog.pressure, awaiting_verification=len(self.staged)))
+                             pressure=self.backlog.pressure, awaiting_verification=len(self.staged),
+                             draining=self.draining))
+
+    def hashes(self, sizes):
+        """Time source batches at the provider boundary, outside the SQL transaction."""
+        for name in sizes:
+            self.job.mark('hash_start', name)
+        results = self.job.provider.query(sizes, True)
+        for name, ref in results.items():
+            if isinstance(ref, Reference):
+                self.job.mark('hash_end', name, ref)
+        return results
 
     def credit(self, row):
         """Only called after the per-file or swap transaction has committed."""
@@ -204,6 +215,8 @@ class Pipeline:
         active = self.count
         mode = self.budget.thermal.mode
         if mode == 'COOLDOWN':
+            if self.job.observer:
+                self.job.observer.pressure(False)
             return
         overlap = self.overlap and mode == 'NORMAL'
         head = self.pending[0] if self.pending else None
@@ -245,6 +258,13 @@ class Pipeline:
             if self.backlog.pressure in ('HIGH', 'FULL'):
                 break
 
+        if self.job.observer:
+            blocked = False
+            if self.pending and self.pending[0]['expected_digest'] is not None and mode != 'DRAIN':
+                size = self.progress.sizes[self.pending[0]['target_path']]
+                blocked = self.draining or not self.backlog.fits(size)
+            self.job.observer.pressure(blocked)
+
         # Windows does its own bounded parallelism inside a single SSH batch.
         # Keep at most one batch ahead of the head of the transfer queue.
         if self.pending and not active['hash'] and mode != 'DRAIN' and not self.draining:
@@ -254,7 +274,7 @@ class Pipeline:
                     return
                 self.lookahead.update(names)
                 sizes = {n: self.progress.sizes[n] for n in names}
-                self.submit('hash', names, self.job.provider.query, sizes, True)
+                self.submit('hash', names, self.hashes, sizes)
 
     def run(self):
         """Cancel siblings on first failure and join them before releasing locks."""

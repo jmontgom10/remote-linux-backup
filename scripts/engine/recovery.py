@@ -66,6 +66,8 @@ class Job:
         self.device = config.owners[self.root]
         self.pi = config.data['monitor']['raspberry_pi']
         self.report = report
+        # Optional Stage 5E.3 observer. Ordinary jobs keep no per-file timeline.
+        self.observer = None
         self.progress = None
         self.budget = Budget(config.data, sensors if self.pi else None, self.inspect_storage)
         if isinstance(provider, Windows):
@@ -84,6 +86,11 @@ class Job:
         self.policy = fingerprint(config.data)
         self.mounted = mount_identity(self.root)
         self.store = Store(self.root,self.budget,self.guard,event)
+
+    def mark(self, stage, name, reference=None):
+        """Timestamp a measured boundary without changing crash-test events."""
+        if self.observer is not None:
+            self.observer.mark(stage, name, reference)
 
     def guard(self):
         """Check the shared failure latch as well as the live storage identity."""

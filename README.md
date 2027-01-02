@@ -1,5 +1,8 @@
 # Remote Linux Backup
 
+**Stage 5E.3.1** adds [benchmark previews and instrumentation](doc/v2/benchmark.md).
+Live benchmark execution remains disabled.
+
 **Version 2 · Stages 5E.1 and 5E.2** add a [bounded pipeline](doc/v2/pipeline.md) to [guarded staging and recovery](doc/v2/publication.md)
 as a separate library. [Read-only backup-plan](doc/v2/planning.md) and
 [standalone source verification](doc/v2/integrity.md) remain available

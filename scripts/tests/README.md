@@ -1,5 +1,10 @@
 # Backup test suite
 
+`test_benchmark.py` covers [benchmark preparation](../../doc/v2/benchmark.md),
+profile inheritance, command restrictions, synthetic thermal and rate calculations,
+manifest checks, rollback and reports. Run `./scripts/run-tests.sh -k Benchmark`.
+Only tiny disposable fixtures are used.
+
 `test_pipeline.py` exercises [thermal scheduling and bounded workers](../../doc/v2/pipeline.md)
 with synthetic sensor readings, temporary catalogs, concurrent transfers,
 forced interruption, partial ETA and committed progress. Run

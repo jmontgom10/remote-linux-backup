@@ -4,6 +4,7 @@
 scripts/start-* text eol=lf
 scripts/backup-status text eol=lf
 scripts/backup-plan text eol=lf
+scripts/backup-benchmark text eol=lf
 scripts/stop-* text eol=lf
 *.service text eol=lf
 *.timer text eol=lf

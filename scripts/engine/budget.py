@@ -68,6 +68,7 @@ class Budget:
         self.thermal = Thermal(config['thermal'])
         self.limit = config['pipeline']['max_transfer_mib_s']
         self.sensor, self.inspect = sensor, inspect
+        self.observe = None
         if not sensor:
             self.thermal.level = 0
         self.cancel = Event()
@@ -93,11 +94,14 @@ class Budget:
     def sample(self):
         """Poll the hold and mount even while waiting for a remote response."""
         self.inspect()
+        temp = flags = None
         if self.sensor:
-            temp, _ = self.sensor(False)
+            temp, flags = self.sensor(False)
             with self.condition:
                 self.thermal.sample(temp, monotonic())
                 self.condition.notify_all()
+        if self.observe:
+            self.observe(temp, flags, self.thermal.mode)
 
     @contextmanager
     def monitor(self):
