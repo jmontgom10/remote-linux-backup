@@ -20,7 +20,7 @@ class Reader:
     @contextmanager
     def connected(self):
         """Use the same pinned SSH host, account and directory as BackupHash."""
-        path = self.worker.exe.removesuffix('BackupHash.exe')+'BenchmarkReader.exe'
+        path = self.worker.exe.removesuffix('BackupHash.exe')+'BenchmarkReaderV2.exe'
         with subprocess.Popen(self.worker.ssh+[path], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, bufsize=0) as child:
             self.child = child

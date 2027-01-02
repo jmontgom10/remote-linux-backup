@@ -17,7 +17,14 @@ public static partial class BackupHash {
         Stream output = Console.OpenStandardOutput();
         byte[] buffer = new byte[262144];
         string request;
-        while ((request = Console.ReadLine()) != null) {
+        // Console.ReadLine can outlive a disconnected Windows SSH session.
+        // A blocked read must self-terminate even if QUIT never arrives.
+        using (var idle = new Timer(_ => Environment.Exit(124), null, -1, -1))
+        while (true) {
+            idle.Change(600000, -1);
+            request = Console.ReadLine();
+            idle.Change(-1, -1);
+            if (request == null) return;
             if (request == "QUIT") {
                 Reply(output, "BYE");
                 return;

@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 /scripts/integrity/workers/BackupHash.exe
 /scripts/integrity/workers/BenchmarkReader.exe
+/scripts/integrity/workers/BenchmarkReaderV2.exe
