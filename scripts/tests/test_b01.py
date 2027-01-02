@@ -53,24 +53,34 @@ class B01(TestCase):
     def test_framing_and_size_validation(self):
         reader = Reader(None,{'a':3},lambda:None)
         output = BytesIO()
-        with patch.object(reader,'request',return_value='D 3'):
-            reader.buffer.extend(b'\x00\n\xffEND\n')
-            reader.transfer('a',output)
+        reader.buffer.extend(b'D 3\n\x00\n\xffEND\nBYE\n')
+        reader.consume(3,output)
         self.assertEqual(output.getvalue(),b'\x00\n\xff')
-        with patch.object(reader,'request',return_value='D 4'), self.assertRaises(CatalogError):
-            reader.transfer('a',output)
+        reader.buffer.extend(b'D 4\n')
         with self.assertRaises(CatalogError):
-            reader.request('D','outside')
+            reader.consume(3,output)
+        with self.assertRaises(CatalogError):
+            reader.transfer('outside',output)
 
     def test_reader_explicit_close(self):
         """Do not depend on SSH forwarding EOF to a Windows console."""
         from types import SimpleNamespace
-        worker = SimpleNamespace(exe='BackupHash.exe',ssh=[])
-        reader = Reader(worker,{},lambda:None)
+        worker = SimpleNamespace(exe='BackupHash.exe',ssh=['ssh'])
+        reader = Reader(worker,{'a':0},lambda:None)
         with patch('benchtools.reader.subprocess.Popen') as launch:
             child = launch.return_value.__enter__.return_value
             child.wait.return_value = 0
-            with reader.connected():
-                reader.buffer.extend(b'BYE\n')
-            child.stdin.write.assert_called_once_with(b'QUIT\n')
-            child.stdin.close.assert_called_once()
+            child.stdin.write.return_value = len(b'D a\nQUIT\n')
+            reader.buffer.extend(b'D 0\nEND\nBYE\n')
+            reader.transfer('a',BytesIO())
+            child.stdin.write.assert_called_once_with(b'D a\nQUIT\n')
+
+    def test_shared_session_closed_on_failure(self):
+        from types import SimpleNamespace
+        worker = SimpleNamespace(ssh=['ssh','host'])
+        with patch('benchtools.reader.subprocess.run') as run, self.assertRaises(ValueError):
+            with Reader(worker,{},lambda:None).connected():
+                self.assertIn('-S',worker.ssh)
+                raise ValueError()
+        self.assertEqual(worker.ssh,['ssh','host'])
+        self.assertIn('exit',run.call_args.args[0])

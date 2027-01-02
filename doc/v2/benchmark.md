@@ -16,9 +16,10 @@ Windows validation. Supply the SHA-256 of the sibling manifest. The launcher
 checks the complete inventory and compares the final catalog against it.
 Compile BenchmarkReader.cs alongside BackupHash.cs using the .NET Framework
 C# compiler, System.Web.Extensions.dll and /main:BenchmarkReader to produce
-BenchmarkReaderV2.exe beside the original Windows helper. This separate
-read-only SSH stream handles fixture metadata and bytes. Every metadata check
-reopens its file. Hash requests use the independent BackupHash.exe worker.
+BenchmarkReaderV2.exe beside the original Windows helper. One pinned SSH
+master carries separate read-only commands. Each file transfer uses a fresh
+reader with a single request and explicit end marker. Every metadata check
+reopens its file. Metadata and hashes use the independent BackupHash.exe worker.
 Keep this transport constant when comparing future results.
 
 ## Safe previews

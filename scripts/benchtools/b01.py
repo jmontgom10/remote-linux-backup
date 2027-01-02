@@ -176,6 +176,13 @@ def run(deadline, digest):
         sizes = inventory()
         reader = Reader(source.worker,sizes,check)
         with reader.connected():
+            # Confirm binary framing and the remote reader's clean exit before
+            # creating any directories on the HDD.
+            from io import BytesIO
+            sample = BytesIO()
+            reader.transfer('small/0000.bin',sample)
+            require(sha256(sample.getvalue()).hexdigest()==files['small/0000.bin']['sha256'],
+                    'Reader probe checksum mismatch')
             probe = reader.query({'small/0000.bin':65536})
             require(probe['small/0000.bin'].size==65536,'Reader probe failed')
             idle(check)
