@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+from statistics import median
 import subprocess
 import threading
 import time
@@ -104,7 +105,16 @@ class IsolatedB01(Job):
 
 def idle(check):
     """Observe the actual idle temperature for three continuous minutes."""
-    baseline = sensors(False)[0]
+    # Measure an idle minute separately from the confirmation interval.
+    # A single sample immediately after SSH setup can be several degrees
+    # warmer than the actual resting temperature on a passively cooled Pi.
+    print('B01 measuring one minute of idle temperature',flush=True)
+    readings = []
+    for _ in range(20):
+        check()
+        readings.append(sensors(False)[0])
+        time.sleep(3)
+    baseline = median(readings)
     print(f'B01 waiting for stable idle near {baseline:.1f} C',flush=True)
     rows = []
     start = time.monotonic()
@@ -172,6 +182,7 @@ def run(deadline, digest):
         require(not RESULTS.is_symlink() and RESULTS.resolve()==RESULTS, 'Redirected results')
         source = Source(config.data,spec)
         sensors(False)
+        idle(check)
         files = manifest(source,digest)
         sizes = inventory()
         reader = Reader(source.worker,sizes,check)
@@ -185,7 +196,6 @@ def run(deadline, digest):
                     'Reader probe checksum mismatch')
             probe = reader.query({'small/0000.bin':65536})
             require(probe['small/0000.bin'].size==65536,'Reader probe failed')
-            idle(check)
             check()
             require(preflight(config)==mounts and usb.read_text()==connection,'Storage changed')
             sensors(False)

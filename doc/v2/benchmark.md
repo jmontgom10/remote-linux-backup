@@ -142,7 +142,8 @@ are buffered until exit. An abrupt power loss may leave only the run metadata.
 
 ## Thermal review
 
-Begin within 2 °C of measured idle for three continuous minutes. A sample
+Measure the median idle temperature for one minute before opening the Windows
+connection. Require a further three continuous minutes within 2 °C. A sample
 gap over six seconds breaks that streak. Use the maximum time-weighted
 five-minute rolling mean as sustained temperature. Runs under five minutes or
 with incomplete temperature coverage cannot earn a passing thermal grade.

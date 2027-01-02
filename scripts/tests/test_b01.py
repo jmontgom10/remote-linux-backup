@@ -12,6 +12,18 @@ from catalog import CatalogError
 
 
 class B01(TestCase):
+    def test_idle_uses_independent_minute_then_three_minutes(self):
+        """An isolated warm startup sample cannot anchor the entire test."""
+        seconds = [0]
+        def delay(n):
+            seconds[0] += n
+        def sample(log):
+            return (55 if not seconds[0] else 51.5, 'ok')
+        with patch.object(b01,'sensors',sample), patch.object(b01.time,'sleep',delay), \
+             patch.object(b01.time,'monotonic',lambda:seconds[0]):
+            b01.idle(lambda:None)
+        self.assertEqual(seconds[0],240)
+
     def test_deadline_before_any_io(self):
         with patch.object(b01,'trip_identity') as hold:
             for seconds in (-1,100,7300):
